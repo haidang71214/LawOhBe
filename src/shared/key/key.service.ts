@@ -1,37 +1,30 @@
 import { Injectable } from '@nestjs/common';
-import * as fs from 'fs';
-import * as path from 'path';
 
 @Injectable()
 export class KeyService {
-  private readKeyFile(filePath: string): string {
-    try {
-      return fs.readFileSync(filePath, 'utf-8');
-    } catch (error) {
-      throw new Error(
-        `Could not find key file at path: ${filePath}. Error: ${error.message}`,
-      );
+  // Keys come from environment variables, never from files in the repo.
+  // A PEM key kept on one line can write its line breaks as \n.
+  private readKeyFromEnv(envName: string): string {
+    const value = process.env[envName];
+    if (!value) {
+      throw new Error(`Missing environment variable: ${envName}`);
     }
+    return value.replace(/\\n/g, '\n');
   }
 
   getPrivateKey(): string {
-    const privateKeyPath = path.resolve(process.cwd(), 'keys/private.key');
-    return this.readKeyFile(privateKeyPath);
+    return this.readKeyFromEnv('JWT_PRIVATE_KEY');
   }
+
   getPublicKey(): string {
-    const publicKeyPath = path.resolve(process.cwd(), 'keys/public.key');
-    return this.readKeyFile(publicKeyPath);
+    return this.readKeyFromEnv('JWT_PUBLIC_KEY');
   }
+
   getRefTokenPrivateKey(): string {
-    const refreshTokenPath = path.resolve(
-      process.cwd(),
-      'keys/refresh_private.key',
-    );
-    return this.readKeyFile(refreshTokenPath);
+    return this.readKeyFromEnv('JWT_REFRESH_PRIVATE_KEY');
   }
 
   getRefTokenPublicKey(): string {
-    const refreshTokenPath = path.resolve(process.cwd(), 'refresh_public.key');
-    return this.readKeyFile(refreshTokenPath);
+    return this.readKeyFromEnv('JWT_REFRESH_PUBLIC_KEY');
   }
 }

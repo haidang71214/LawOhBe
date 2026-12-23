@@ -61,3 +61,8 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 # Docker volumes
 docker/docker_data/
 
+
+# JWT keys: load them from environment variables, never commit them
+keys/
+*.key
+*.pem
