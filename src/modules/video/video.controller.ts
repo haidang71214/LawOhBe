@@ -22,7 +22,12 @@ import {
 import { ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { AnyFilesInterceptor } from '@nestjs/platform-express';
 import { CloudUploadService } from 'src/shared/cloudinary/cloudUpload.service';
-import { AuthorizerDecorator, RoleDecorator, UserData } from 'libs/decorators';
+import {
+  AuthorizerDecorator,
+  RoleDecorator,
+  UserData,
+  OptionalUserData,
+} from 'libs/decorators';
 import { AuthorizedMetadata } from 'libs/interfaces/auth/authorize.response';
 import { USER_ROLE } from 'libs/constant';
 import { PaginationQueryDto } from 'libs/dto/pagination.dto';
@@ -45,18 +50,6 @@ export class VideoController {
     @UserData() user: AuthorizedMetadata,
     @UploadedFiles() files: Array<Express.Multer.File>,
   ): Promise<ResponseDto<VideoItemResponseDto>> {
-    console.log(
-      '[VideoController.createVideo] Received createVideoDto:',
-      createVideoDto,
-    );
-    console.log(
-      '[VideoController.createVideo] Received files:',
-      files?.map((f) => ({
-        fieldname: f.fieldname,
-        originalname: f.originalname,
-        size: f.size,
-      })),
-    );
     const video = files?.find((file) => file.fieldname === 'video');
     const thumbnail = files?.find(
       (file) => file.fieldname === 'thubnail' || file.fieldname === 'thumbnail',
@@ -116,8 +109,12 @@ export class VideoController {
   }
 
   @Get('/:id')
-  async getVideoById(@Param('id') id: string): Promise<ResponseDto<any>> {
-    return this.videoService.getVideoById(id);
+  @AuthorizerDecorator({ secured: false, optional: true })
+  async getVideoById(
+    @Param('id') id: string,
+    @OptionalUserData() viewer?: AuthorizedMetadata,
+  ): Promise<ResponseDto<any>> {
+    return this.videoService.getVideoById(id, viewer);
   }
 
   @Patch('/:id/moderate')
@@ -137,6 +134,6 @@ export class VideoController {
     @Param('id') id: string,
     @UserData() user: AuthorizedMetadata,
   ): Promise<ResponseDto<null>> {
-    return this.videoService.removeVideo(id, user.userId);
+    return this.videoService.removeVideo(id, user);
   }
 }

@@ -4,16 +4,15 @@ import { ThrottlerGuard, ThrottlerRequest } from '@nestjs/throttler';
 @Injectable()
 export class CustomThrottlerGuard extends ThrottlerGuard {
   protected async getTracker(req: Record<string, any>): Promise<string> {
+    // The token is not verified yet at this point, so on /auth routes a made-up
+    // Authorization header must not buy a fresh quota.
+    const isAuthRoute = /\/auth\//.test(req.originalUrl || req.url || '');
     const authHeader = req.headers?.authorization;
-    if (authHeader) {
+    if (authHeader && !isAuthRoute) {
       return `auth_${authHeader.slice(-20)}`;
     }
-    const ip =
-      req.headers?.['x-forwarded-for'] ||
-      req.ip ||
-      req.socket?.remoteAddress ||
-      'unknown_ip';
-    return `ip_${Array.isArray(ip) ? ip[0] : ip}`;
+    // req.ip honours X-Forwarded-For through Express "trust proxy" (see main.ts)
+    return `ip_${req.ip || req.socket?.remoteAddress || 'unknown_ip'}`;
   }
 
   protected async handleRequest(

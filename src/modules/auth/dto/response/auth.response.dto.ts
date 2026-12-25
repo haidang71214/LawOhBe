@@ -8,6 +8,9 @@ export class LoginDataResponseDto {
   token: string;
 
   @ApiProperty()
+  refreshToken: string;
+
+  @ApiProperty()
   user: any;
 }
 

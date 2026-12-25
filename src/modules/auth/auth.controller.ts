@@ -16,6 +16,7 @@ import {
   SendToken,
   changePass,
   LoginFacebookDto,
+  RefreshTokenDto,
   ResponseDto,
   LoginDataResponseDto,
   RegisterDataResponseDto,
@@ -90,20 +91,16 @@ export class AuthController {
   @Post('/facebook-login')
   async loginWithFacebook(
     @Body() body: LoginFacebookDto,
-  ): Promise<ResponseDto<{ token: string }>> {
-    return this.authService.loginWithFacebook(
-      body.id,
-      body.email,
-      body.full_name,
-      body.avartar_url,
-    );
+  ): Promise<ResponseDto<LoginDataResponseDto>> {
+    return this.authService.loginWithFacebook(body.accessToken);
   }
 
   @Post('/refresh-token')
   async refreshToken(
     @Req() req: CustomRequest,
+    @Body() body: RefreshTokenDto,
   ): Promise<ResponseDto<{ accessToken: string }>> {
-    const refreshToken = req.cookies?.refreshToken;
+    const refreshToken = body?.refreshToken || req.cookies?.refreshToken;
     return this.authService.refreshToken(refreshToken);
   }
 

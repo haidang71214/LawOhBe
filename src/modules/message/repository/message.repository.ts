@@ -25,7 +25,7 @@ export class MessageRepository extends BaseRepository<Message> {
     // Query latest messages first (descending), apply skip/limit, then reverse for chat flow
     const messages = await this.msgModel
       .find({ conversation: conversationId })
-      .populate('sender')
+      .populate({ path: 'sender', select: 'name avartar_url role' })
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limitNum)

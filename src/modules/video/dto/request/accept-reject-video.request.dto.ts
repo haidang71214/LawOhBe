@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsEnum, IsNotEmpty, IsString } from 'class-validator';
+import { IsEnum, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 import { AcceptRejectAction } from 'libs/constant';
 
 export class AcceptRejectDto {
@@ -8,9 +8,9 @@ export class AcceptRejectDto {
       'Reason for rejection (if reject) or approval note to send via email',
     example: 'Does not meet the platform guidelines',
   })
-  @IsNotEmpty()
+  @IsOptional()
   @IsString()
-  reason: string;
+  reason?: string;
 
   @ApiProperty({
     enum: AcceptRejectAction,

@@ -49,8 +49,10 @@ export class AllExceptionsFilter implements ExceptionFilter {
           message = resObj.error;
         }
       }
+    } else if (this.toClientError(exception)) {
+      ({ status, message } = this.toClientError(exception)!);
     } else if (exception instanceof Error) {
-      message = exception.message;
+      // Keep internals in the log, not in the response
       this.logger.error(
         `[${processId}] Unhandled Error: ${exception.message}`,
         exception.stack,
@@ -68,5 +70,34 @@ export class AllExceptionsFilter implements ExceptionFilter {
     );
 
     response.status(status).json(responseBody);
+  }
+
+  /** Bad input that is only detected by Mongoose, Multer or the body parser. */
+  private toClientError(
+    exception: any,
+  ): { status: number; message: string } | null {
+    switch (exception?.name) {
+      case 'CastError':
+        return {
+          status: HttpStatus.BAD_REQUEST,
+          message: `Invalid value for "${exception.path}"`,
+        };
+      case 'BSONError':
+        return { status: HttpStatus.BAD_REQUEST, message: 'Invalid id' };
+      case 'ValidationError':
+        return { status: HttpStatus.BAD_REQUEST, message: exception.message };
+      case 'MulterError':
+        return { status: HttpStatus.BAD_REQUEST, message: exception.message };
+    }
+    if (exception?.code === 11000) {
+      const field = Object.keys(exception.keyPattern || {}).join(', ');
+      return {
+        status: HttpStatus.CONFLICT,
+        message: `Duplicate value${field ? ` for ${field}` : ''}`,
+      };
+    }
+    if (exception?.expose && exception.status >= 400 && exception.status < 500)
+      return { status: exception.status, message: exception.message };
+    return null;
   }
 }

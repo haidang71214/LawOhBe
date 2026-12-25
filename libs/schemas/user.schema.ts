@@ -22,10 +22,10 @@ export class User extends BaseSchema {
   @Prop()
   phone: number;
 
-  @Prop()
+  @Prop({ select: false })
   password: string;
 
-  @Prop()
+  @Prop({ select: false })
   refresh_token: string;
 
   @Prop()
@@ -37,17 +37,17 @@ export class User extends BaseSchema {
   @Prop()
   province: string;
 
-  @Prop()
+  @Prop({ select: false })
   access_token: string;
 
-  @Prop()
+  @Prop({ select: false })
   reset_token: string;
 
   // Email verification status and token
   @Prop({ default: false })
   isEmailVerified: boolean;
 
-  @Prop()
+  @Prop({ select: false })
   verify_email_token: string;
 
   // Lawyer specific fields

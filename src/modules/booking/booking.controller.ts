@@ -7,6 +7,7 @@ import {
   Param,
   Delete,
   Query,
+  Logger,
 } from '@nestjs/common';
 import { BookingService } from './booking.service';
 import {
@@ -25,6 +26,8 @@ import { ApiTags } from '@nestjs/swagger';
 @ApiTags('booking')
 @Controller('booking')
 export class BookingController {
+  private readonly logger = new Logger(BookingController.name);
+
   constructor(private readonly bookingService: BookingService) {}
 
   @Post()
@@ -52,7 +55,7 @@ export class BookingController {
     @Param('id') id: string,
     @UserData() user: AuthorizedMetadata,
   ): Promise<ResponseDto<BookingItemResponseDto>> {
-    return this.bookingService.findOne(id, user.userId);
+    return this.bookingService.findOne(id, user);
   }
 
   @Patch('/:id/accept')
@@ -91,21 +94,18 @@ export class BookingController {
     try {
       await this.bookingService.autoClearBooking();
     } catch (error: any) {
-      console.error('Error auto-cleaning rejected bookings:', error);
+      this.logger.error(`Booking cleanup failed: ${error.message}`);
     }
   }
 
   @Cron(CronExpression.EVERY_DAY_AT_1AM, {
     timeZone: 'Asia/Ho_Chi_Minh',
   })
-  async sendRequestForClient() {
+  async sweepOverdueBookings() {
     try {
-      console.log(
-        `[${new Date().toISOString()}] Automatically sending review request emails at 1 AM...`,
-      );
-      await this.bookingService.sendEmailsForClient();
-    } catch (error) {
-      console.error('Error auto-sending emails:', error);
+      await this.bookingService.sweepOverdueBookings();
+    } catch (error: any) {
+      this.logger.error(`Booking sweep failed: ${error.message}`);
     }
   }
 }

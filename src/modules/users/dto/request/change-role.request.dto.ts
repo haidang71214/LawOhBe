@@ -1,11 +1,11 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty, IsString } from 'class-validator';
+import { IsEnum } from 'class-validator';
+import { USER_ROLE } from 'libs/constant';
 
 export class ChangeRoleDto {
-  @ApiProperty()
-  @IsNotEmpty()
-  @IsString()
-  newRole: string;
+  @ApiProperty({ enum: USER_ROLE })
+  @IsEnum(USER_ROLE)
+  newRole: USER_ROLE;
 }
 
 export class ChangeRoleRequestDto extends ChangeRoleDto {}

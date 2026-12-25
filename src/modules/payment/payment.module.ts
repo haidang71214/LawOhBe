@@ -1,3 +1,7 @@
+import { BullModule } from '@nestjs/bullmq';
+import { NotificationModule } from '../notification/notification.module';
+import { PaymentProcessor } from './payment.processor';
+import { PAYMENT_QUEUE } from './payment.queue';
 import { Module } from '@nestjs/common';
 import { PaymentService } from './payment.service';
 import { PaymentController } from './payment.controller';
@@ -22,10 +26,13 @@ import { BookingModule } from '../booking/booking.module';
       BookingDestination,
     ]),
     BookingModule,
+    NotificationModule,
+    BullModule.registerQueue({ name: PAYMENT_QUEUE }),
   ],
   controllers: [PaymentController],
   providers: [
     PaymentService,
+    PaymentProcessor,
     PaymentRepository,
     LawyerPaymentRepository,
     PaymentMapper,

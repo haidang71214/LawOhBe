@@ -22,6 +22,9 @@ export class ConversationRepository extends BaseRepository<Conversation> {
   }
 
   async findUserConversations(userId: string): Promise<Conversation[]> {
-    return this.find({ participants: userId }, 'participants');
+    return this.find(
+      { participants: userId },
+      { path: 'participants', select: 'name email avartar_url role' },
+    );
   }
 }

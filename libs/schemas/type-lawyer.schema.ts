@@ -1,5 +1,5 @@
 import { Prop, Schema } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model, Types, Schema as MongooseSchema } from 'mongoose';
 import { BaseSchema, createSchema } from './base.schema/base.schema';
 import { ETypeLawyer } from './enums';
 
@@ -16,7 +16,7 @@ export class TypeLawyer extends BaseSchema {
   })
   type: ETypeLawyer[];
 
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', required: true })
   lawyer_id: Types.ObjectId;
 }
 

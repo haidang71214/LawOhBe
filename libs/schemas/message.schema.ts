@@ -1,11 +1,11 @@
 import { Prop, Schema } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model, Types, Schema as MongooseSchema } from 'mongoose';
 import { BaseSchema, createSchema } from './base.schema/base.schema';
 
 @Schema({ timestamps: true, collection: 'messages' })
 export class Message extends BaseSchema {
   @Prop({
-    type: Types.ObjectId,
+    type: MongooseSchema.Types.ObjectId,
     ref: 'Conversation',
     required: true,
     index: true,
@@ -13,13 +13,18 @@ export class Message extends BaseSchema {
   conversation: Types.ObjectId;
 
   // Sender user reference
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: 'User',
+    required: true,
+    index: true,
+  })
   sender: Types.ObjectId;
 
   @Prop({ required: true })
   content: string;
 
-  @Prop({ type: [Types.ObjectId], ref: 'User', default: [] })
+  @Prop({ type: [MongooseSchema.Types.ObjectId], ref: 'User', default: [] })
   readBy: Types.ObjectId[];
 }
 

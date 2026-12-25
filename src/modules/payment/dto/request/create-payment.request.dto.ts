@@ -1,26 +1,23 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsMongoId, IsOptional, IsString, MaxLength } from 'class-validator';
 
+/** The price, client and lawyer come from the booking, never from the request. */
 export class CreatePaymentDto {
-  @ApiProperty({ description: 'Payment amount (VND)' })
-  amount: number;
+  @ApiProperty({ description: 'Booking to pay for' })
+  @IsMongoId()
+  bookingId: string;
 
-  @ApiProperty({ description: 'Order description / information' })
-  orderInfo: string;
-
-  @ApiProperty({ description: 'Order type' })
-  orderType: string;
+  @ApiPropertyOptional({ description: 'Order description' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  orderInfo?: string;
 
   @ApiPropertyOptional({ description: 'Bank code (NCB, VNPAYQR...)' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
   bankCode?: string;
-
-  @ApiProperty({ required: true, description: 'Client ID' })
-  clientId: string;
-
-  @ApiProperty({ required: true, description: 'Lawyer ID' })
-  lawyerId: string;
-
-  @ApiPropertyOptional({ description: 'Booking ID' })
-  bookingId?: string;
 }
 
 export class CreatePaymentRequestDto extends CreatePaymentDto {}

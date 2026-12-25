@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Controller,
   Post,
   Body,
@@ -13,6 +14,7 @@ import { ChatService } from './message.service';
 import { MessageGateway } from './message.gateway';
 import {
   CreateConversationDto,
+  CreateMessageDto,
   ResponseDto,
   ConversationItemResponseDto,
   MessageItemResponseDto,
@@ -63,27 +65,26 @@ export class ChatController {
   @Post('/messages')
   @AuthorizerDecorator({ secured: true })
   async sendMessage(
-    @Body('conversationId') conversationId: string | null,
-    @Body('content') content: string,
-    @Body() createConversationDto: CreateConversationDto | null,
+    @Body() body: CreateMessageDto,
     @UserData() user: AuthorizedMetadata,
   ): Promise<ResponseDto<MessageItemResponseDto>> {
-    // vô database
-    let finalConversationId = conversationId;
-    if (
-      (conversationId == null || conversationId == '') &&
-      createConversationDto
-    ) {
+    const { content } = body;
+    let conversationId = body.conversationId;
+    if (!conversationId) {
       const participants = Array.from(
-        new Set([...createConversationDto.participants, user.userId]),
+        new Set([...(body.participants || []), user.userId]),
       );
-      const newConversation =
-        await this.chatService.createConversation(participants);
-      finalConversationId = (newConversation as any)?.data?._id;
+      if (participants.length < 2) {
+        throw new BadRequestException(
+          'conversationId or participants is required',
+        );
+      }
+      const created = await this.chatService.createConversation(participants);
+      conversationId = created.data!._id.toString();
     }
 
     const result = await this.chatService.addMessage(
-      finalConversationId!,
+      conversationId,
       user.userId, // ngừi gửi
       content,
     );
@@ -92,10 +93,10 @@ export class ChatController {
     try {
       if (this.messageGateway && this.messageGateway.server) {
         this.messageGateway.server
-          .to(finalConversationId!)
+          .to(conversationId)
           .emit('newMessage', result);
         const informationConversation =
-          await this.conversationRepository.findById(finalConversationId!);
+          await this.conversationRepository.findById(conversationId);
 
         const recipientId = informationConversation?.participants
           ?.map((p: any) => p.toString())
@@ -105,7 +106,7 @@ export class ChatController {
           await this.messNotificationService.createOrUpdateMessageNotification({
             recipient_id: recipientId,
             sender_id: user.userId,
-            conversation_id: finalConversationId!,
+            conversation_id: conversationId,
             last_message_id: (result as any)?.data?._id,
             content,
           });

@@ -1,3 +1,4 @@
+import { DEFAULT_CONSULTATION_PRICE, ETypeLawyer, User } from 'libs/schemas';
 import {
   ForbiddenException,
   HttpStatus,
@@ -53,7 +54,7 @@ export class LawyerService {
 
     const filter = {
       role: 'lawyer',
-      ...getDeletedFilter(queryDto?.status_deleted),
+      ...getDeletedFilter(),
     };
 
     const { data: response, total } =
@@ -80,136 +81,14 @@ export class LawyerService {
   async updateSelfProfile(
     updateLawyerDto: UpdateLawyerDto,
     userId: string,
+    uploadedCertificates: string[] = [],
   ): Promise<ResponseDto<null>> {
-    const thisLawyer = await this.usersRepository.findById(userId);
-    if (!thisLawyer || thisLawyer.role !== 'lawyer') {
+    const lawyer = await this.usersRepository.findById(userId);
+    if (!lawyer || lawyer.role !== 'lawyer') {
       throw new ForbiddenException('Only lawyers can update this profile');
     }
 
-    const description =
-      updateLawyerDto.description !== undefined
-        ? updateLawyerDto.description
-        : thisLawyer.description;
-    const experienceYear =
-      updateLawyerDto.experienceYear !== undefined
-        ? updateLawyerDto.experienceYear
-        : thisLawyer.experienceYear;
-    const certificate =
-      updateLawyerDto.certificate !== undefined
-        ? updateLawyerDto.certificate
-        : thisLawyer.certificate || [];
-    const type_lawyer = updateLawyerDto.type_lawyer;
-    const sub_type_lawyers = updateLawyerDto.sub_type_lawyers;
-
-    if (
-      type_lawyer &&
-      (thisLawyer.typeLawyer === null || thisLawyer.typeLawyer === undefined)
-    ) {
-      const newTypeLawyer = await this.typeLawyerRepository.create({
-        type: type_lawyer,
-        lawyer_id: thisLawyer._id,
-      });
-      await this.usersRepository.findByIdAndUpdate(userId, {
-        typeLawyer: newTypeLawyer._id,
-        description,
-        experienceYear,
-        certificate,
-      });
-
-      if (sub_type_lawyers && sub_type_lawyers.length > 0) {
-        await Promise.all(
-          sub_type_lawyers.map(async (name) => {
-            await this.subTypeLawyerRepository.create({
-              name,
-              parentType: newTypeLawyer._id,
-            });
-          }),
-        );
-      }
-    } else {
-      if (type_lawyer && thisLawyer.typeLawyer) {
-        await this.typeLawyerRepository.findByIdAndUpdate(
-          thisLawyer.typeLawyer,
-          {
-            type: type_lawyer,
-          },
-        );
-      }
-      await this.usersRepository.findByIdAndUpdate(userId, {
-        description,
-        experienceYear,
-        certificate,
-      });
-
-      if (sub_type_lawyers && thisLawyer.typeLawyer) {
-        const currentSubTypes =
-          await this.subTypeLawyerRepository.findByParentType(
-            thisLawyer.typeLawyer,
-          );
-        const currentNames = currentSubTypes.map(
-          (sub) => sub.name || sub.subType || '',
-        );
-
-        const toDelete = currentSubTypes.filter(
-          (sub) => !sub_type_lawyers.includes(sub.name || sub.subType || ''),
-        );
-        await this.subTypeLawyerRepository.deleteMany({
-          _id: { $in: toDelete.map((sub) => sub._id) },
-        });
-
-        const toAdd = sub_type_lawyers.filter(
-          (name) => !currentNames.includes(name),
-        );
-        await Promise.all(
-          toAdd.map(async (name) => {
-            await this.subTypeLawyerRepository.create({
-              name,
-              parentType: thisLawyer.typeLawyer,
-            });
-          }),
-        );
-      }
-    }
-
-    if (sub_type_lawyers && sub_type_lawyers.length > 0) {
-      const existingCustomPrices =
-        await this.customPriceRepository.findByLawyerId(userId);
-
-      const typesToKeep = sub_type_lawyers;
-      await this.customPriceRepository.deleteMany({
-        lawyer_id: userId,
-        type: { $nin: typesToKeep },
-      });
-
-      await Promise.all(
-        sub_type_lawyers.map(async (type) => {
-          const existingPrice = existingCustomPrices.find(
-            (cp) => cp.type === type,
-          );
-
-          if (existingPrice) {
-            await this.customPriceRepository.findOneAndUpdate(
-              { lawyer_id: userId, type },
-              { $set: { price: existingPrice.price } },
-            );
-          } else {
-            await this.customPriceRepository.findOneAndUpdate(
-              { lawyer_id: userId, type },
-              {
-                lawyer_id: userId,
-                type,
-                price: 0,
-                description: 'Default',
-              },
-              { upsert: true },
-            );
-          }
-        }),
-      );
-    }
-
-    // Invalidate cache
-    await this.redisService.delByPattern('cache:lawyers:*');
+    await this.saveLawyerProfile(lawyer, updateLawyerDto, uploadedCertificates);
 
     return ResponseDto.success(
       null,
@@ -219,152 +98,132 @@ export class LawyerService {
   }
 
   async updateLawyerByAdmin(
-    createLawyerDto: CreateLawyerDto,
-    userId: string,
+    dto: CreateLawyerDto,
     id: string,
+    uploadedCertificates: string[] = [],
   ): Promise<ResponseDto<null>> {
-    const {
-      description,
-      type_lawyer,
-      sub_type_lawyers,
-      experienceYear,
+    const lawyer = await this.usersRepository.findById(id);
+    if (!lawyer) {
+      throw new NotFoundException('Lawyer not found');
+    }
+
+    const { name, phone, age, province, avartar_url } = dto;
+    await this.saveLawyerProfile(lawyer, dto, uploadedCertificates, {
       name,
       phone,
       age,
       province,
       avartar_url,
-    } = createLawyerDto;
-
-    const findUser = await this.usersRepository.findById(id);
-    if (!findUser) {
-      throw new NotFoundException('Lawyer not found');
-    }
-
-    const certificate =
-      createLawyerDto.certificate !== undefined
-        ? createLawyerDto.certificate
-        : findUser.certificate || [];
-
-    if (!findUser.typeLawyer) {
-      const newTypeLawyer = await this.typeLawyerRepository.create({
-        type: type_lawyer,
-        lawyer_id: new Types.ObjectId(id),
-      });
-
-      await this.usersRepository.findByIdAndUpdate(
-        id,
-        {
-          name,
-          phone,
-          age,
-          province,
-          avartar_url,
-          role: 'lawyer',
-          typeLawyer: newTypeLawyer._id,
-          description,
-          experienceYear,
-          certificate,
-        },
-        { new: true },
-      );
-
-      if (sub_type_lawyers && sub_type_lawyers.length > 0) {
-        await Promise.all(
-          sub_type_lawyers.map(async (subName) => {
-            await this.subTypeLawyerRepository.create({
-              name: subName,
-              parentType: newTypeLawyer._id,
-            });
-          }),
-        );
-      }
-    } else {
-      await this.typeLawyerRepository.findByIdAndUpdate(findUser.typeLawyer, {
-        type: type_lawyer,
-      });
-
-      await this.usersRepository.findByIdAndUpdate(id, {
-        name,
-        phone,
-        age,
-        province,
-        avartar_url,
-        role: 'lawyer',
-        description,
-        experienceYear,
-        certificate,
-      });
-
-      const currentSubTypes =
-        await this.subTypeLawyerRepository.findByParentType(
-          findUser.typeLawyer,
-        );
-      const currentNames = currentSubTypes.map(
-        (sub) => sub.name || sub.subType || '',
-      );
-
-      const toDelete = currentSubTypes.filter(
-        (sub) => !sub_type_lawyers?.includes(sub.name || sub.subType || ''),
-      );
-      await this.subTypeLawyerRepository.deleteMany({
-        _id: { $in: toDelete.map((sub) => sub._id) },
-      });
-
-      const toAdd = (sub_type_lawyers || []).filter(
-        (subName) => !currentNames.includes(subName),
-      );
-      await Promise.all(
-        toAdd.map(async (subName) => {
-          await this.subTypeLawyerRepository.create({
-            name: subName,
-            parentType: findUser.typeLawyer,
-          });
-        }),
-      );
-    }
-
-    const existingCustomPrices =
-      await this.customPriceRepository.findByLawyerId(id);
-
-    const typesToKeep = sub_type_lawyers || [];
-    await this.customPriceRepository.deleteMany({
-      lawyer_id: id,
-      type: { $nin: typesToKeep },
+      role: 'lawyer',
     });
-
-    await Promise.all(
-      (sub_type_lawyers || []).map(async (type) => {
-        const existingPrice = existingCustomPrices.find(
-          (cp) => cp.type === type,
-        );
-
-        if (existingPrice) {
-          await this.customPriceRepository.findOneAndUpdate(
-            { lawyer_id: id, type },
-            { $set: { price: existingPrice.price } },
-          );
-        } else {
-          await this.customPriceRepository.findOneAndUpdate(
-            { lawyer_id: id, type },
-            {
-              lawyer_id: id,
-              type,
-              price: 0,
-              description: 'Default',
-            },
-            { upsert: true },
-          );
-        }
-      }),
-    );
-
-    // Invalidate cache
-    await this.redisService.delByPattern('cache:lawyers:*');
 
     return ResponseDto.success(
       null,
       `Lawyer with ID ${id} has been updated successfully`,
       HttpStatus.OK,
+    );
+  }
+
+  /** Fields left out of the request keep their current value. */
+  private async saveLawyerProfile(
+    lawyer: User,
+    dto: UpdateLawyerDto,
+    uploadedCertificates: string[],
+    account: Partial<User> = {},
+  ): Promise<void> {
+    const changes: Record<string, unknown> = {
+      ...account,
+      description: dto.description,
+      experienceYear: dto.experienceYear,
+    };
+    if (dto.certificate || uploadedCertificates.length > 0) {
+      changes.certificate = [
+        ...(dto.certificate ?? lawyer.certificate ?? []),
+        ...uploadedCertificates,
+      ];
+    }
+
+    let typeLawyerId = lawyer.typeLawyer;
+    const isNewLawyer = !typeLawyerId;
+    if (isNewLawyer) {
+      const created = await this.typeLawyerRepository.create({
+        type: dto.type_lawyer?.length ? dto.type_lawyer : [ETypeLawyer.CIVIL],
+        lawyer_id: lawyer._id,
+      });
+      typeLawyerId = created._id;
+      changes.typeLawyer = typeLawyerId;
+    } else if (dto.type_lawyer) {
+      await this.typeLawyerRepository.findByIdAndUpdate(typeLawyerId, {
+        type: dto.type_lawyer,
+      });
+    }
+
+    await this.usersRepository.findByIdAndUpdate(lawyer._id, {
+      $set: Object.fromEntries(
+        Object.entries(changes).filter(([, value]) => value !== undefined),
+      ),
+    });
+
+    if (dto.sub_type_lawyers) {
+      await this.syncSubTypes(typeLawyerId, dto.sub_type_lawyers);
+    }
+    if (dto.type_lawyer || isNewLawyer) {
+      await this.syncPrices(
+        lawyer._id,
+        dto.type_lawyer?.length ? dto.type_lawyer : [ETypeLawyer.CIVIL],
+      );
+    }
+
+    await this.redisService.delByPattern('cache:lawyers:*');
+    await this.redisService.delByPattern('cache:users:*');
+  }
+
+  private async syncSubTypes(
+    parentType: Types.ObjectId,
+    names: string[],
+  ): Promise<void> {
+    const current =
+      (await this.subTypeLawyerRepository.findByParentType(parentType)) || [];
+    const nameOf = (sub: (typeof current)[number]) => sub.name || '';
+    await this.subTypeLawyerRepository.deleteMany({
+      _id: {
+        $in: current
+          .filter((sub) => !names.includes(nameOf(sub)))
+          .map((sub) => sub._id),
+      },
+    });
+    const known = current.map(nameOf);
+    await Promise.all(
+      names
+        .filter((name) => !known.includes(name))
+        .map((name) =>
+          this.subTypeLawyerRepository.create({ name, parentType }),
+        ),
+    );
+  }
+
+  /** Bookings are priced per main specialization, so each one needs a price. */
+  private async syncPrices(
+    lawyerId: Types.ObjectId,
+    types: ETypeLawyer[],
+  ): Promise<void> {
+    await this.customPriceRepository.deleteMany({
+      lawyer_id: lawyerId,
+      type: { $nin: types },
+    });
+    await Promise.all(
+      types.map((type) =>
+        this.customPriceRepository.findOneAndUpdate(
+          { lawyer_id: lawyerId, type },
+          {
+            $setOnInsert: {
+              price: DEFAULT_CONSULTATION_PRICE,
+              description: 'Default consultation price',
+            },
+          },
+          { upsert: true, new: true },
+        ),
+      ),
     );
   }
 
@@ -382,21 +241,14 @@ export class LawyerService {
       );
     }
 
-    const {
-      stars,
-      typeLawyer,
-      province,
-      page = 1,
-      limit = 10,
-      status_deleted,
-    } = filterDto;
+    const { stars, typeLawyer, province, page = 1, limit = 10 } = filterDto;
     const query: any = {
       role: 'lawyer',
-      ...getDeletedFilter(status_deleted),
+      ...getDeletedFilter(),
     };
 
     if (stars !== undefined) {
-      query.star = stars;
+      query.star = { $gte: stars };
     }
 
     if (typeLawyer) {
@@ -469,7 +321,7 @@ export class LawyerService {
       path: 'typeLawyer',
     });
 
-    if (!data || !data.typeLawyer) {
+    if (!data || data.role !== 'lawyer' || !data.typeLawyer) {
       throw new NotFoundException('Lawyer not found');
     }
 

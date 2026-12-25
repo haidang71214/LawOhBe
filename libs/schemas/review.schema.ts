@@ -1,15 +1,25 @@
 import { Prop, Schema } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model, Types, Schema as MongooseSchema } from 'mongoose';
 import { BaseSchema, createSchema } from './base.schema/base.schema';
 
 @Schema({ timestamps: true, collection: 'reviews' })
 export class Review extends BaseSchema {
   // Reviewer client reference
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: 'User',
+    required: true,
+    index: true,
+  })
   client_id: Types.ObjectId;
 
   // Reviewed lawyer reference
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: 'User',
+    required: true,
+    index: true,
+  })
   lawyer_id: Types.ObjectId;
 
   // Rating stars (1-5)

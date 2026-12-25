@@ -1,6 +1,11 @@
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
+  IsArray,
+  IsBoolean,
+  IsDate,
   IsEnum,
+  IsInt,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -41,15 +46,32 @@ export class CreateLearnPackageDto {
 
   @ApiPropertyOptional({ description: 'Course start date' })
   @IsOptional()
+  @Type(() => Date)
+  @IsDate()
   learn_start?: Date;
 
   @ApiPropertyOptional({ description: 'Course end date' })
   @IsOptional()
+  @Type(() => Date)
+  @IsDate()
   learn_end?: Date;
 
   @ApiPropertyOptional({ description: 'Active status', default: true })
   @IsOptional()
+  @IsBoolean()
   is_active?: boolean;
+
+  @ApiPropertyOptional({ description: 'Length in months', default: 1 })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  durationMonths?: number;
+
+  @ApiPropertyOptional({ type: [String], description: 'Selling points' })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  features?: string[];
 }
 
 export class CreateLearnPackageRequestDto extends CreateLearnPackageDto {}

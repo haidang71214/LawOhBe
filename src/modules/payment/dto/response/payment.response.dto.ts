@@ -48,6 +48,9 @@ export class PaymentListResponseDataDto {
   @ApiProperty()
   total: number;
 
+  @ApiProperty({ required: false, description: 'Admin list only' })
+  totalRevenue?: number;
+
   @ApiProperty({ required: false })
   page?: number;
 

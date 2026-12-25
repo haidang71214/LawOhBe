@@ -1,13 +1,23 @@
 import { Prop, Schema } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model, Types, Schema as MongooseSchema } from 'mongoose';
 import { BaseSchema, createSchema } from './base.schema/base.schema';
 
 @Schema({ timestamps: true, collection: 'lawyer_payments' })
 export class LawyerPayment extends BaseSchema {
-  @Prop({ type: Types.ObjectId, ref: 'Payment', required: true, index: true })
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: 'Payment',
+    required: true,
+    index: true,
+  })
   payment_id: Types.ObjectId;
 
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: 'User',
+    required: true,
+    index: true,
+  })
   lawyer_id: Types.ObjectId;
 
   @Prop({ required: true })

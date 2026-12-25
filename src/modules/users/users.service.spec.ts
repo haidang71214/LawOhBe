@@ -13,7 +13,8 @@ import {
   SubTypeLawyerModelName,
   CustomPriceModelName,
 } from 'libs/schemas';
-import { NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { USER_ROLE } from 'libs/constant';
 import { NotificationService } from '../notification/notification.service';
 
 describe('UsersService (Unit Test)', () => {
@@ -118,7 +119,10 @@ describe('UsersService (Unit Test)', () => {
   it('should get user details with parallel booking and review queries', async () => {
     usersRepository.findById.mockResolvedValueOnce(mockUser);
 
-    const result = await service.getUserById('user_123');
+    const result = await service.getUserById('user_123', {
+      userId: 'user_123',
+      role: USER_ROLE.AVAILABLE,
+    });
 
     expect(result.data.user._id).toBe('user_123');
     expect(result.data.bookingUser).toBeDefined();
@@ -145,5 +149,26 @@ describe('UsersService (Unit Test)', () => {
 
     expect(result.message).toBe('Profile updated successfully');
     expect(redisService.delByPattern).toHaveBeenCalled();
+  });
+
+  it('should show strangers only the public part of a profile', async () => {
+    usersRepository.findById.mockResolvedValueOnce({
+      ...mockUser,
+      password: 'hash',
+      phone: 901234567,
+    });
+    const result = await service.getUserById('user_123');
+    expect(result.data).toEqual({
+      user: { _id: 'user_123', name: 'John Doe', role: 'user' },
+    });
+  });
+
+  it('should keep the bookings of a user private', async () => {
+    await expect(
+      service.getUserBookings('user_123', {
+        userId: 'someone_else',
+        role: USER_ROLE.AVAILABLE,
+      }),
+    ).rejects.toThrow(ForbiddenException);
   });
 });

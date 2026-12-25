@@ -1,5 +1,5 @@
 import { Prop, Schema } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model, Types, Schema as MongooseSchema } from 'mongoose';
 import { BaseSchema, createSchema } from './base.schema/base.schema';
 import { VideoLawCategory } from './enums';
 
@@ -13,7 +13,7 @@ export class Videos extends BaseSchema {
   categories: string;
 
   // Author reference
-  @Prop({ type: Types.ObjectId, ref: 'User', index: true })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', index: true })
   user_id: Types.ObjectId;
 
   @Prop()

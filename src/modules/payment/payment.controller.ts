@@ -6,10 +6,12 @@ import {
   Query,
   Res,
   HttpStatus,
-  BadRequestException,
+  Ip,
+  Logger,
   Param,
 } from '@nestjs/common';
-import { PaymentService } from './payment.service';
+import { clientUrl } from 'libs/utils/client-url.util';
+import { GatewayReply, PaymentService } from './payment.service';
 import {
   CreatePaymentDto,
   ResponseDto,
@@ -23,97 +25,79 @@ import { AuthorizedMetadata } from 'libs/interfaces/auth/authorize.response';
 import { USER_ROLE } from 'libs/constant';
 import { ApiTags } from '@nestjs/swagger';
 
+const IPN_MESSAGES: Record<GatewayReply, string> = {
+  [GatewayReply.OK]: 'Confirm Success',
+  [GatewayReply.ORDER_NOT_FOUND]: 'Order not found',
+  [GatewayReply.ALREADY_CONFIRMED]: 'Order already confirmed',
+  [GatewayReply.WRONG_AMOUNT]: 'Invalid amount',
+  [GatewayReply.BAD_SIGNATURE]: 'Invalid signature',
+  [GatewayReply.UNKNOWN_ERROR]: 'Unknown error',
+};
+
 @ApiTags('payment')
 @Controller('payment')
 export class PaymentController {
+  private readonly logger = new Logger(PaymentController.name);
+
   constructor(private readonly paymentService: PaymentService) {}
 
   @Post('/create-url')
+  @AuthorizerDecorator({ secured: true })
   async createPaymentUrl(
     @Body() createPaymentDto: CreatePaymentDto,
-  ): Promise<ResponseDto<{ paymentUrl: string }>> {
-    const {
-      amount,
-      orderInfo,
-      orderType,
-      bankCode,
-      clientId,
-      lawyerId,
-      bookingId,
-    } = createPaymentDto;
-
-    const { paymentUrl } = await this.paymentService.createPaymentUrl(
-      amount,
-      orderInfo,
-      orderType,
-      bankCode,
-      clientId,
-      lawyerId,
-      bookingId,
-    );
-
+    @UserData() user: AuthorizedMetadata,
+    @Ip() ip: string,
+  ): Promise<ResponseDto<{ paymentUrl: string; txnRef: string }>> {
     return ResponseDto.success(
-      { paymentUrl },
+      await this.paymentService.createPaymentUrl(
+        createPaymentDto,
+        user.userId,
+        ip,
+      ),
       'Payment URL created successfully',
       HttpStatus.OK,
     );
   }
 
+  /** Where VNPay sends the browser back to. */
   @Get('/vnpay-return')
   async handleVnpayReturn(@Query() query: any, @Res() res: Response) {
+    const params = new URLSearchParams({ status: 'error' });
     try {
-      const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
-      const isValid = this.paymentService.verifyVnpayReturn(query);
-      const responseCode = query['vnp_ResponseCode'] || '00';
-      const txnRef = query['vnp_TxnRef'];
-
-      if (isValid && responseCode === '00') {
-        const payment = await this.paymentService.processSuccessfulPayment(
-          txnRef,
-          responseCode,
+      const { payment } = await this.paymentService.handleGatewayResult(query);
+      if (payment) {
+        // Report what is stored: the IPN may have settled it already
+        params.set(
+          'status',
+          payment.status === 'success' ? 'success' : 'failed',
         );
-
-        if (!payment) {
-          throw new BadRequestException(
-            'Payment not found for transaction_no: ' + txnRef,
-          );
-        }
-
-        return res.redirect(
-          `${clientUrl}/payment-result?status=success&code=${responseCode}&txnRef=${txnRef}`,
-        );
+        params.set('code', String(query['vnp_ResponseCode'] || '99'));
+        params.set('txnRef', payment.transaction_no);
       } else {
-        await this.paymentService.processFailedPayment(
-          txnRef,
-          responseCode || '97',
-        );
-        return res.redirect(
-          `${clientUrl}/payment-result?status=failed&code=${responseCode || '97'}&txnRef=${txnRef}`,
-        );
+        params.set('message', 'Giao dịch không hợp lệ');
       }
     } catch (error: any) {
-      const clientUrl = process.env.CLIENT_URL || 'http://localhost:3000';
-      return res.redirect(
-        `${clientUrl}/payment-result?status=error&message=${encodeURIComponent('Error handling VNPay response: ' + error.message)}`,
-      );
+      this.logger.error(`VNPay return failed: ${error.message}`);
+      params.set('message', 'Không xử lý được kết quả thanh toán');
     }
+    return res.redirect(clientUrl(`/paymentResult?${params.toString()}`));
   }
 
+  /**
+   * Server-to-server confirmation. VNPay reads RspCode at the top level, so
+   * the usual response envelope must not wrap it.
+   */
   @Get('/vnpay-ipn')
-  async handleVnpayIpn(@Query() query: any) {
-    const isValid = this.paymentService.verifyVnpayReturn(query);
-    if (isValid) {
-      const orderId = query['vnp_TxnRef'];
-      const rspCode = query['vnp_ResponseCode'] || '00';
-      if (rspCode === '00') {
-        await this.paymentService.processSuccessfulPayment(orderId, rspCode);
-      } else {
-        await this.paymentService.processFailedPayment(orderId, rspCode);
-      }
-      return { RspCode: '00', Message: 'Success' };
-    } else {
-      return { RspCode: '97', Message: 'Fail checksum' };
+  async handleVnpayIpn(@Query() query: any, @Res() res: Response) {
+    let code = GatewayReply.UNKNOWN_ERROR;
+    try {
+      ({ code } = await this.paymentService.handleGatewayResult(query));
+    } catch (error: any) {
+      this.logger.error(`VNPay IPN failed: ${error.message}`);
     }
+    return res
+      .status(HttpStatus.OK)
+      .json({ RspCode: code, Message: IPN_MESSAGES[code] });
   }
 
   @Get('/status/:txnRef')
@@ -172,9 +156,11 @@ export class PaymentController {
   }
 
   @Get('/:id')
+  @AuthorizerDecorator({ secured: true })
   async getPaymentById(
     @Param('id') id: string,
+    @UserData() user: AuthorizedMetadata,
   ): Promise<ResponseDto<PaymentItemResponseDto>> {
-    return this.paymentService.getPaymentById(id);
+    return this.paymentService.getPaymentById(id, user);
   }
 }

@@ -1,5 +1,9 @@
+import { USER_ROLE } from 'libs/constant';
+import { AuthorizedMetadata } from 'libs/interfaces/auth/authorize.response';
+import { clientUrl } from 'libs/utils/client-url.util';
 import {
   BadRequestException,
+  ForbiddenException,
   HttpStatus,
   Injectable,
   Logger,
@@ -19,7 +23,7 @@ import { AcceptRejectAction } from 'libs/constant';
 import { EmailService } from 'src/shared/email/email.service';
 import { PaginationQueryDto } from 'libs/dto/pagination.dto';
 import { getDeletedFilter } from 'libs/utils/pagination.util';
-import { RedisService, REDIS_TTL } from 'src/shared/redis';
+import { RedisService, REDIS_KEYS, REDIS_TTL } from 'src/shared/redis';
 import { VideoRepository } from './repository/video.repository';
 import { VideoMapper } from './mapper/video.mapper';
 import { NotificationService } from '../notification/notification.service';
@@ -44,17 +48,12 @@ export class VideoService {
     createVideoDto: CreateVideoDto,
     userId: string,
   ): Promise<ResponseDto<VideoItemResponseDto>> {
-    console.log('[VideoService.createVideo] DTO received:', createVideoDto);
     const { categories, video_url, description, thubnail_url } = createVideoDto;
     const resolvedDescription =
       description?.trim() ||
       (createVideoDto as any)?.title?.trim() ||
       (createVideoDto as any)?.name?.trim() ||
       '';
-    console.log(
-      '[VideoService.createVideo] Resolved description:',
-      resolvedDescription,
-    );
 
     const data = await this.videoRepository.create({
       user_id: userId,
@@ -94,7 +93,7 @@ export class VideoService {
           await this.emailService.sendMail(
             adminUser.email,
             '[LawOh] New Video Needs Review',
-            `Hi Admin,\n\nLawyer "${lawyerName}" just uploaded a new video that needs your review.\n\n- Topic / Description: "${resolvedDescription || 'N/A'}"\n- Category: ${categoryLabel}\n\nReview it at: http://localhost:3002/admin\n\nThanks!`,
+            `Hi Admin,\n\nLawyer "${lawyerName}" just uploaded a new video that needs your review.\n\n- Topic / Description: "${resolvedDescription || 'N/A'}"\n- Category: ${categoryLabel}\n\nReview it at: ${clientUrl('/admin')}\n\nThanks!`,
           );
         }
       }
@@ -128,10 +127,10 @@ export class VideoService {
       );
     }
 
-    const { page = 1, limit = 10, type, status_deleted } = filterObj;
+    const { page = 1, limit = 10, type } = filterObj;
     const whereCondition: any = {
       accept: true,
-      ...getDeletedFilter(status_deleted),
+      ...getDeletedFilter(),
     };
     if (type) {
       whereCondition.categories = type;
@@ -166,45 +165,44 @@ export class VideoService {
     );
   }
 
-  async getVideoById(id: string): Promise<ResponseDto<any>> {
-    const cacheKey = `cache:videos:detail:${id}`;
-    const cached = await this.redisService.get<any>(cacheKey);
-    if (cached) {
-      return ResponseDto.success(
-        cached,
-        'Video details retrieved successfully (cached)',
-        HttpStatus.OK,
-      );
+  async getVideoById(
+    id: string,
+    viewer?: AuthorizedMetadata,
+  ): Promise<ResponseDto<any>> {
+    const cacheKey = REDIS_KEYS.VIDEO_DETAIL(id);
+    let result = await this.redisService.get<any>(cacheKey);
+    if (!result) {
+      const video = await this.videoRepository.findById(id, {
+        path: 'user_id',
+        select: 'name avartar_url star',
+      });
+      if (!video) {
+        throw new NotFoundException('Video not found');
+      }
+      const comment = await this.CommentModel.find({ video_id: id }).populate({
+        path: 'user_id',
+        select: 'name avartar_url',
+      });
+      result = { video, comment };
+      await this.redisService.set(cacheKey, result, REDIS_TTL.TEN_MINUTES);
     }
 
-    const data = await this.videoRepository.findById(id, {
-      path: 'user_id',
-      select: 'name avartar_url rate',
-    });
-    if (!data) {
+    // Videos waiting for review are for the author and admins only
+    if (!result.video.accept && !this.canManage(result.video, viewer)) {
       throw new NotFoundException('Video not found');
     }
-    const comment = await this.CommentModel.find({
-      video_id: id,
-    }).populate({
-      path: 'user_id',
-      select: 'name',
-    });
-
-    const result = {
-      video: data,
-      comment,
-    };
-    await this.redisService.set(
-      cacheKey,
-      result,
-      REDIS_TTL.TEN_MINUTES || REDIS_TTL.FIFTEEN_MINUTES,
-    );
-
     return ResponseDto.success(
       result,
       'Video details retrieved successfully',
       HttpStatus.OK,
+    );
+  }
+
+  private canManage(video: any, viewer?: AuthorizedMetadata): boolean {
+    const author = video.user_id?._id ?? video.user_id;
+    return (
+      viewer?.role === USER_ROLE.ADMIN ||
+      (!!viewer && author?.toString() === viewer.userId)
     );
   }
 
@@ -220,7 +218,10 @@ export class VideoService {
       throw new NotFoundException('Video not found');
     }
 
-    if (action === AcceptRejectAction.REJECT && reason) {
+    if (action === AcceptRejectAction.REJECT) {
+      if (!reason?.trim()) {
+        throw new BadRequestException('A reason is required to reject a video');
+      }
       if (video.user_id) {
         try {
           await this.notificationService.createNotification({
@@ -261,7 +262,7 @@ export class VideoService {
         'Video rejected and removed successfully',
         HttpStatus.OK,
       );
-    } else if (action === AcceptRejectAction.ACCEPT && reason) {
+    } else if (action === AcceptRejectAction.ACCEPT) {
       if (video.user_id) {
         try {
           await this.notificationService.createNotification({
@@ -285,7 +286,7 @@ export class VideoService {
           await this.emailService.sendMail(
             author.email,
             'Video Upload Approved',
-            `Your video upload has been approved.\n\nNote: ${reason}`,
+            `Your video upload has been approved.${reason ? `\n\nNote: ${reason}` : ''}`,
           );
         }
 
@@ -357,10 +358,18 @@ export class VideoService {
     );
   }
 
-  async removeVideo(id: string, userId: string): Promise<ResponseDto<null>> {
+  async removeVideo(
+    id: string,
+    viewer: AuthorizedMetadata,
+  ): Promise<ResponseDto<null>> {
+    const { userId } = viewer;
     const video = await this.videoRepository.findById(id);
     if (!video) {
       throw new NotFoundException('Video not found to delete');
+    }
+
+    if (!this.canManage(video, viewer)) {
+      throw new ForbiddenException('You can only delete your own videos');
     }
 
     const deleted = await this.videoRepository.findByIdAndUpdate(

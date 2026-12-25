@@ -25,7 +25,12 @@ import { PaginationQueryDto } from 'libs/dto/pagination.dto';
 import { ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { FileInterceptor, FilesInterceptor } from '@nestjs/platform-express';
 import { CloudUploadService } from 'src/shared/cloudinary/cloudUpload.service';
-import { AuthorizerDecorator, RoleDecorator, UserData } from 'libs/decorators';
+import {
+  AuthorizerDecorator,
+  OptionalUserData,
+  RoleDecorator,
+  UserData,
+} from 'libs/decorators';
 import { AuthorizedMetadata } from 'libs/interfaces/auth/authorize.response';
 import { USER_ROLE } from 'libs/constant';
 
@@ -38,6 +43,8 @@ export class UsersController {
   ) {}
 
   @Post()
+  @AuthorizerDecorator({ secured: true })
+  @RoleDecorator(USER_ROLE.ADMIN)
   @ApiConsumes('multipart/form-data')
   @UseInterceptors(FileInterceptor('img'))
   async createUser(
@@ -111,9 +118,14 @@ export class UsersController {
     return this.usersService.rejectLawyerRequest(id, body.reason, user.userId);
   }
 
+  // Anyone sees the public card; the owner and admins see everything
   @Get('/:id')
-  async getUserById(@Param('id') id: string): Promise<ResponseDto<any>> {
-    return this.usersService.getUserById(id);
+  @AuthorizerDecorator({ secured: false, optional: true })
+  async getUserById(
+    @Param('id') id: string,
+    @OptionalUserData() viewer?: AuthorizedMetadata,
+  ): Promise<ResponseDto<any>> {
+    return this.usersService.getUserById(id, viewer);
   }
 
   @Patch('/me')
@@ -172,7 +184,11 @@ export class UsersController {
   }
 
   @Get('/:id/bookings')
-  async getUserBookings(@Param('id') id: string): Promise<ResponseDto<any[]>> {
-    return this.usersService.getUserBookings(id);
+  @AuthorizerDecorator({ secured: true })
+  async getUserBookings(
+    @Param('id') id: string,
+    @UserData() user: AuthorizedMetadata,
+  ): Promise<ResponseDto<any[]>> {
+    return this.usersService.getUserBookings(id, user);
   }
 }
