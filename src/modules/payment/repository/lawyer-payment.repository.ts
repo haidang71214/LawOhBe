@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { FilterQuery, Model, Types } from 'mongoose';
 import { LawyerPayment, LawyerPaymentModelName } from 'libs/schemas';
 import { BaseRepository } from 'libs/repository';
 
@@ -17,6 +17,14 @@ export class LawyerPaymentRepository extends BaseRepository<LawyerPayment> {
     paymentId: string | Types.ObjectId,
   ): Promise<LawyerPayment | null> {
     return this.findOne({ payment_id: paymentId });
+  }
+
+  async sumCommission(filter: FilterQuery<LawyerPayment>): Promise<number> {
+    const [result] = await this.lawyerPaymentModel.aggregate([
+      { $match: { ...filter, status: 'success' } },
+      { $group: { _id: null, total: { $sum: '$commission' } } },
+    ]);
+    return result?.total || 0;
   }
 
   async getIncomeSummary(lawyerId: string | Types.ObjectId): Promise<{

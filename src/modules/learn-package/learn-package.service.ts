@@ -56,7 +56,7 @@ export class LearnPackageService {
 
     const page = Math.max(1, Number(queryDto?.page) || 1);
     const limit = Math.max(1, Number(queryDto?.limit) || 10);
-    const filter = getDeletedFilter(queryDto?.status_deleted);
+    const filter = getDeletedFilter();
 
     const { data: packages, total } =
       await this.learnPackageRepository.findWithPagination(
@@ -164,21 +164,21 @@ export class LearnPackageService {
     userId: string,
   ): Promise<ResponseDto<any>> {
     const pack = await this.learnPackageRepository.findById(packageId);
-    if (!pack) {
+    if (!pack || !pack.is_active) {
       throw new NotFoundException('Learning package not found');
     }
 
-    const user = await this.usersRepository.findByIdAndUpdate(
+    await this.usersRepository.findByIdAndUpdate(
       userId,
       { learn_package: (pack as any)._id },
       { new: true },
     );
 
     // Invalidate user and package cache
-    await this.redisService.delByPattern(`cache:users:${userId}:*`);
+    await this.redisService.delByPattern('cache:users:*');
 
     return ResponseDto.success(
-      user,
+      { learn_package: (pack as any)._id },
       'Subscribed to learning package successfully',
       HttpStatus.OK,
     );

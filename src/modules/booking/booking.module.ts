@@ -1,3 +1,6 @@
+import { BullModule } from '@nestjs/bullmq';
+import { BookingProcessor } from './booking.processor';
+import { BOOKING_QUEUE } from './booking.queue';
 import { Module } from '@nestjs/common';
 import { BookingService } from './booking.service';
 import { BookingController } from './booking.controller';
@@ -20,10 +23,16 @@ import { NotificationModule } from '../notification/notification.module';
       CustomPriceDestination,
     ]),
     EmailModule,
+    BullModule.registerQueue({ name: BOOKING_QUEUE }),
     NotificationModule,
   ],
   controllers: [BookingController],
-  providers: [BookingService, BookingRepository, BookingMapper],
+  providers: [
+    BookingService,
+    BookingProcessor,
+    BookingRepository,
+    BookingMapper,
+  ],
   exports: [BookingService, BookingRepository, BookingMapper],
 })
 export class BookingModule {}

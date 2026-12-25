@@ -4,6 +4,7 @@
 export enum ERedisKeyPrefix {
   // Auth
   AUTH_OTP = 'auth:otp',
+  AUTH_OTP_ATTEMPTS = 'auth:otp_attempts',
   AUTH_RESET_TOKEN = 'auth:reset',
   AUTH_SESSION = 'auth:session',
 
@@ -60,7 +61,7 @@ export enum ERedisKeyPrefix {
   NOTIFICATION_PATTERN = 'cache:notifications:*',
 
   // Lock
-  BOOKING_LOCK = 'lock:booking',
+  BOOKING_LOCK = 'booking',
 }
 
 /**
@@ -69,6 +70,8 @@ export enum ERedisKeyPrefix {
 export const REDIS_KEYS = {
   // Auth & OTP
   EMAIL_OTP: (email: string) => `${ERedisKeyPrefix.AUTH_OTP}:${email}`,
+  EMAIL_OTP_ATTEMPTS: (email: string) =>
+    `${ERedisKeyPrefix.AUTH_OTP_ATTEMPTS}:${email}`,
   RESET_PASSWORD_TOKEN: (token: string) =>
     `${ERedisKeyPrefix.AUTH_RESET_TOKEN}:${token}`,
   USER_SESSION: (userId: string) => `${ERedisKeyPrefix.AUTH_SESSION}:${userId}`,
@@ -123,8 +126,9 @@ export const REDIS_KEYS = {
     `${ERedisKeyPrefix.CLASSIFICATION_TEXT}:${text}`,
 
   // Distributed Locks
-  BOOKING_LOCK: (lawyerId: string, startTime: string) =>
-    `${ERedisKeyPrefix.BOOKING_LOCK}:${lawyerId}:${startTime}`,
+  // One lock per lawyer: slots with different start times can still overlap
+  BOOKING_LOCK: (lawyerId: string) =>
+    `${ERedisKeyPrefix.BOOKING_LOCK}:${lawyerId}`,
 };
 
 export const REDIS_PATTERNS = {

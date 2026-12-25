@@ -1,5 +1,10 @@
+import { USER_ROLE } from 'libs/constant';
+import { AuthorizedMetadata } from 'libs/interfaces/auth/authorize.response';
+import { clientUrl } from 'libs/utils/client-url.util';
+import { omitSensitive } from 'libs/utils/mapper.util';
 import {
   BadRequestException,
+  ForbiddenException,
   HttpStatus,
   Injectable,
   NotFoundException,
@@ -17,6 +22,8 @@ import {
   BookingModelName,
   CustomPrice,
   CustomPriceModelName,
+  DEFAULT_CONSULTATION_PRICE,
+  User,
   ETypeLawyer,
   Review,
   ReviewModelName,
@@ -36,6 +43,9 @@ import { CloudUploadService } from 'src/shared/cloudinary/cloudUpload.service';
 import { UsersRepository } from './repository/users.repository';
 import { UsersMapper } from './mapper/users.mapper';
 import { NotificationService } from '../notification/notification.service';
+
+/** What the other side of a booking or review may see about a person. */
+const CONTACT_FIELDS = 'name email phone avartar_url role';
 
 @Injectable()
 export class UsersService {
@@ -65,10 +75,11 @@ export class UsersService {
     if (checkEmail) {
       throw new BadRequestException('Email already in use');
     }
-    const checkPhone = await this.usersRepository.findByPhone(
-      createUserDto.phone,
-    );
-    if (checkPhone) {
+    // Without a phone the query would match every user that has none
+    if (
+      createUserDto.phone &&
+      (await this.usersRepository.findByPhone(createUserDto.phone))
+    ) {
       throw new BadRequestException('Phone number already in use');
     }
     const hashedPassword = await bcrypt.hash(createUserDto.password, 10);
@@ -81,7 +92,6 @@ export class UsersService {
       age: createUserDto.age,
       role: createUserDto.role,
       province: createUserDto.province,
-      warn: createUserDto.warn,
       isEmailVerified: true,
     });
 
@@ -135,7 +145,21 @@ export class UsersService {
     );
   }
 
-  async getUserById(id: string): Promise<ResponseDto<any>> {
+  async getUserById(
+    id: string,
+    viewer?: AuthorizedMetadata,
+  ): Promise<ResponseDto<any>> {
+    const { data, message } = await this.loadUserDetail(id);
+    const isOwnerOrAdmin =
+      viewer?.role === USER_ROLE.ADMIN || viewer?.userId === id;
+    return ResponseDto.success(
+      isOwnerOrAdmin ? data : { user: this.usersMapper.toPublicDto(data.user) },
+      message,
+      HttpStatus.OK,
+    );
+  }
+
+  private async loadUserDetail(id: string): Promise<ResponseDto<any>> {
     const cacheKey = `cache:users:detail:${id}`;
     const cached = await this.redisService.get<any>(cacheKey);
     if (cached) {
@@ -155,9 +179,7 @@ export class UsersService {
       typeof (responseUser as any).toObject === 'function'
         ? (responseUser as any).toObject()
         : { ...responseUser };
-    delete sanitizedUser.password;
-    delete sanitizedUser.access_token;
-    delete sanitizedUser.refresh_token;
+    omitSensitive(sanitizedUser);
 
     let result: any = null;
     if (responseUser.role === 'user') {
@@ -166,13 +188,13 @@ export class UsersService {
           client_id: responseUser._id,
         }).populate({
           path: 'lawyer_id',
-          select: '-password -access_token -refresh_token',
+          select: CONTACT_FIELDS,
         }),
         this.ReviewModel.find({
           client_id: responseUser._id,
         }).populate({
           path: 'lawyer_id',
-          select: '-password -access_token -refresh_token',
+          select: CONTACT_FIELDS,
         }),
       ]);
       result = {
@@ -186,13 +208,13 @@ export class UsersService {
           lawyer_id: responseUser._id,
         }).populate({
           path: 'client_id',
-          select: '-password -access_token -refresh_token',
+          select: CONTACT_FIELDS,
         }),
         this.ReviewModel.find({
           lawyer_id: responseUser._id,
         }).populate({
           path: 'client_id',
-          select: '-password -access_token -refresh_token',
+          select: CONTACT_FIELDS,
         }),
       ]);
       result = {
@@ -240,51 +262,13 @@ export class UsersService {
         {
           lawyer_id: user._id,
           type: ETypeLawyer.CIVIL,
-          price: 100000,
+          price: DEFAULT_CONSULTATION_PRICE,
           description: 'Default consultation',
         },
         { upsert: true },
       );
     } else if (previousRole === 'lawyer' && newRole !== 'lawyer') {
-      // Xử lý khi hạ quyền / khóa tư cách luật sư:
-      // Tìm các lịch hẹn đang chờ hoặc đã thanh toán chưa diễn ra
-      const activeBookings = await this.BookingModel.find({
-        lawyer_id: user._id,
-        status: { $in: ['pending', 'accept', 'paid'] },
-      }).populate('client_id');
-
-      if (activeBookings.length > 0) {
-        await Promise.all(
-          activeBookings.map(async (booking) => {
-            booking.status = 'cancelled';
-            booking.note = `${
-              booking.note ? booking.note + ' | ' : ''
-            }Lịch hẹn đã tự động hủy do tư cách Luật sư bị thay đổi/hạ quyền. Quý khách vui lòng đặt lịch luật sư khác hoặc liên hệ CSKH để được hỗ trợ hoàn tiền.`;
-            await booking.save();
-
-            const client = booking.client_id as any;
-            if (client && client.email) {
-              const clientName = client.name || 'Quý khách';
-              const lawyerName = user.name || 'Luật sư';
-              const bookingTime = booking.booking_start
-                ? new Date(booking.booking_start).toLocaleString('vi-VN')
-                : 'thời gian đã hẹn';
-
-              await this.emailService
-                .sendMail(
-                  client.email,
-                  'Thông báo hủy lịch hẹn tư vấn - LawOh',
-                  `Kính gửi ${clientName},\n\nLịch hẹn tư vấn của bạn (Mã: ${booking._id}) với ${lawyerName} vào lúc ${bookingTime} đã được hệ thống hủy do Luật sư không còn phụ trách tiếp nhận tư vấn.\n\nNếu bạn đã thanh toán, hệ thống sẽ tiến hành hỗ trợ hoàn tiền hoặc bạn có thể chủ động chọn và đặt lại lịch với một Luật sư khác trên nền tảng LawOh.\n\nXin chân thành cảm ơn,\nĐội ngũ LawOh.`,
-                )
-                .catch((err) =>
-                  console.error(
-                    `Failed to send cancellation email: ${err.message}`,
-                  ),
-                );
-            }
-          }),
-        );
-      }
+      await this.cancelActiveBookingsOfLawyer(user);
     }
 
     await (user as any).save();
@@ -298,6 +282,38 @@ export class UsersService {
       this.usersMapper.toResponseDto(user),
       'Role changed successfully',
       HttpStatus.OK,
+    );
+  }
+
+  /** A lawyer who loses the role can no longer serve upcoming bookings. */
+  private async cancelActiveBookingsOfLawyer(lawyer: User): Promise<void> {
+    const activeBookings = await this.BookingModel.find({
+      lawyer_id: lawyer._id,
+      status: { $in: ['pending', 'accept', 'paid'] },
+    }).populate({ path: 'client_id', select: CONTACT_FIELDS });
+
+    await Promise.all(
+      activeBookings.map(async (booking) => {
+        booking.status = 'cancelled';
+        booking.note = `${
+          booking.note ? booking.note + ' | ' : ''
+        }Lịch hẹn đã tự động hủy do tư cách Luật sư bị thay đổi/hạ quyền. Quý khách vui lòng đặt lịch luật sư khác hoặc liên hệ CSKH để được hỗ trợ hoàn tiền.`;
+        await booking.save();
+
+        const client = booking.client_id as any;
+        if (client?.email) {
+          const bookingTime = booking.booking_start
+            ? new Date(booking.booking_start).toLocaleString('vi-VN', {
+                timeZone: 'Asia/Ho_Chi_Minh',
+              })
+            : 'thời gian đã hẹn';
+          await this.emailService.sendMail(
+            client.email,
+            'Thông báo hủy lịch hẹn tư vấn - LawOh',
+            `Kính gửi ${client.name || 'Quý khách'},\n\nLịch hẹn tư vấn của bạn (Mã: ${booking._id}) với ${lawyer.name || 'Luật sư'} vào lúc ${bookingTime} đã được hệ thống hủy do Luật sư không còn phụ trách tiếp nhận tư vấn.\n\nNếu bạn đã thanh toán, hệ thống sẽ tiến hành hỗ trợ hoàn tiền hoặc bạn có thể chủ động chọn và đặt lại lịch với một Luật sư khác trên nền tảng LawOh.\n\nXin chân thành cảm ơn,\nĐội ngũ LawOh.`,
+          );
+        }
+      }),
     );
   }
 
@@ -325,55 +341,21 @@ export class UsersService {
     if (name !== undefined && name !== null) updateData.name = name;
     if (avartar_url !== undefined && avartar_url !== null)
       updateData.avartar_url = avartar_url;
-    if (role !== undefined && role !== null) updateData.role = role;
     if (province !== undefined && province !== null)
       updateData.province = province;
 
-    if (Object.keys(updateData).length === 0) {
+    const roleChanged = !!role && role !== currentUser.role;
+    if (Object.keys(updateData).length === 0 && !role) {
       throw new BadRequestException('No fields provided to update');
     }
 
-    if (role && currentUser.role === 'lawyer' && role !== 'lawyer') {
-      const activeBookings = await this.BookingModel.find({
-        lawyer_id: currentUser._id,
-        status: { $in: ['pending', 'accept', 'paid'] },
-      }).populate('client_id');
-
-      if (activeBookings.length > 0) {
-        await Promise.all(
-          activeBookings.map(async (booking) => {
-            booking.status = 'cancelled';
-            booking.note = `${
-              booking.note ? booking.note + ' | ' : ''
-            }Lịch hẹn đã tự động hủy do tư cách Luật sư bị thay đổi/hạ quyền. Quý khách vui lòng đặt lịch luật sư khác hoặc liên hệ CSKH để được hỗ trợ hoàn tiền.`;
-            await booking.save();
-
-            const client = booking.client_id as any;
-            if (client && client.email) {
-              const clientName = client.name || 'Quý khách';
-              const lawyerName = currentUser.name || 'Luật sư';
-              const bookingTime = booking.booking_start
-                ? new Date(booking.booking_start).toLocaleString('vi-VN')
-                : 'thời gian đã hẹn';
-
-              await this.emailService
-                .sendMail(
-                  client.email,
-                  'Thông báo hủy lịch hẹn tư vấn - LawOh',
-                  `Kính gửi ${clientName},\n\nLịch hẹn tư vấn của bạn (Mã: ${booking._id}) với ${lawyerName} vào lúc ${bookingTime} đã được hệ thống hủy do Luật sư không còn phụ trách tiếp nhận tư vấn.\n\nNếu bạn đã thanh toán, hệ thống sẽ tiến hành hỗ trợ hoàn tiền hoặc bạn có thể chủ động chọn và đặt lại lịch với một Luật sư khác trên nền tảng LawOh.\n\nXin chân thành cảm ơn,\nĐội ngũ LawOh.`,
-                )
-                .catch((err) =>
-                  console.error(
-                    `Failed to send cancellation email: ${err.message}`,
-                  ),
-                );
-            }
-          }),
-        );
-      }
+    if (Object.keys(updateData).length > 0) {
+      await this.usersRepository.findByIdAndUpdate(id, updateData);
     }
-
-    await this.usersRepository.findByIdAndUpdate(id, updateData);
+    // Changing the role also touches specializations, prices and bookings
+    if (roleChanged) {
+      await this.changeUserRole(id, role, userId);
+    }
 
     // Invalidate cache
     await this.redisService.delByPattern('cache:users:*');
@@ -426,8 +408,16 @@ export class UsersService {
     );
   }
 
-  async getUserBookings(userId: string): Promise<ResponseDto<any[]>> {
-    const bookings = await this.BookingModel.find({ client_id: userId });
+  async getUserBookings(
+    userId: string,
+    viewer: AuthorizedMetadata,
+  ): Promise<ResponseDto<any[]>> {
+    if (viewer.role !== USER_ROLE.ADMIN && viewer.userId !== userId) {
+      throw new ForbiddenException('You can only see your own bookings');
+    }
+    const bookings = await this.BookingModel.find({ client_id: userId })
+      .populate({ path: 'lawyer_id', select: CONTACT_FIELDS })
+      .sort({ createdAt: -1 });
     return ResponseDto.success(
       bookings,
       'User bookings retrieved successfully',
@@ -452,46 +442,11 @@ export class UsersService {
       );
     }
 
-    // Parse array if sent via multipart/form-data
-    let type_lawyer = dto.type_lawyer;
-    if (typeof (type_lawyer as any) === 'string') {
-      try {
-        type_lawyer = JSON.parse(type_lawyer as any);
-      } catch {
-        type_lawyer = (type_lawyer as any as string).split(',') as any;
-      }
-    }
-    if (
-      !type_lawyer ||
-      !Array.isArray(type_lawyer) ||
-      type_lawyer.length === 0
-    ) {
-      type_lawyer = [ETypeLawyer.CIVIL];
-    }
-
-    let sub_type_lawyers = dto.sub_type_lawyers;
-    if (typeof (sub_type_lawyers as any) === 'string') {
-      try {
-        sub_type_lawyers = JSON.parse(sub_type_lawyers as any);
-      } catch {
-        sub_type_lawyers = (sub_type_lawyers as any as string).split(',');
-      }
-    }
-    if (!Array.isArray(sub_type_lawyers)) {
-      sub_type_lawyers = sub_type_lawyers ? [sub_type_lawyers] : [];
-    }
-
-    let certificate = dto.certificate;
-    if (typeof (certificate as any) === 'string') {
-      try {
-        certificate = JSON.parse(certificate as any);
-      } catch {
-        certificate = [certificate as any];
-      }
-    }
-    if (!Array.isArray(certificate)) {
-      certificate = certificate ? [certificate] : user.certificate || [];
-    }
+    const type_lawyer = dto.type_lawyer?.length
+      ? dto.type_lawyer
+      : [ETypeLawyer.CIVIL];
+    const sub_type_lawyers = dto.sub_type_lawyers || [];
+    let certificate = dto.certificate || user.certificate || [];
 
     if (files && files.length > 0) {
       const uploadResults = await this.cloudUploadService.uploadMultipleImages(
@@ -641,21 +596,19 @@ export class UsersService {
       }
     }
 
-    // Khởi tạo mức giá mặc định cho các chuyên ngành
-    const customTypes =
-      user.pending_sub_type_lawyers && user.pending_sub_type_lawyers.length > 0
-        ? user.pending_sub_type_lawyers
-        : types;
+    // Khởi tạo mức giá mặc định cho các chuyên ngành (lịch hẹn tính tiền theo
+    // chuyên ngành chính, không theo chuyên môn phụ tự nhập)
 
     await Promise.all(
-      customTypes.map(async (type) => {
-        await this.CustomPriceModel.findOneAndUpdate(
+      types.map(async (type) => {
+        // Keep the price of someone who was a lawyer before
+        await this.CustomPriceModel.updateOne(
           { lawyer_id: user._id, type },
           {
-            lawyer_id: user._id,
-            type,
-            price: 100000,
-            description: 'Default consultation price',
+            $setOnInsert: {
+              price: DEFAULT_CONSULTATION_PRICE,
+              description: 'Default consultation price',
+            },
           },
           { upsert: true },
         );
@@ -688,7 +641,7 @@ export class UsersService {
             Tài khoản của bạn đã được chuyển sang vai trò <strong>Luật sư</strong>. Hồ sơ, số năm kinh nghiệm và chứng chỉ của bạn đã sẵn sàng hiển thị trên danh bạ luật sư để tiếp nhận khách hàng đặt lịch tư vấn.
           </p>
           <div style="margin: 28px 0; text-align: center;">
-            <a href="${process.env.CLIENT_URL || 'https://lawoh.io.vn'}/update-profile" style="background-color: #4f46e5; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
+            <a href="${clientUrl('/updateProfile')}" style="background-color: #4f46e5; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
               Xem & Cập nhật Hồ sơ Luật sư
             </a>
           </div>
@@ -790,7 +743,7 @@ export class UsersService {
           </p>
 
           <div style="margin: 28px 0; text-align: center;">
-            <a href="${process.env.CLIENT_URL || 'https://lawoh.io.vn'}/update-profile" style="background-color: #ef4444; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
+            <a href="${clientUrl('/updateProfile')}" style="background-color: #ef4444; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 8px; font-weight: bold; font-size: 14px; display: inline-block;">
               Cập nhật & Nộp lại Hồ sơ
             </a>
           </div>

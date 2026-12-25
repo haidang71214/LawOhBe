@@ -103,10 +103,10 @@ export class ClassificationService {
         if (typeLawyers.length > 0) {
           const lawyerIds = typeLawyers.map((tl) => tl.lawyer_id);
           const users = await this.usersRepository.find(
-            { _id: { $in: lawyerIds } },
+            { _id: { $in: lawyerIds }, role: 'lawyer' },
             undefined,
             undefined,
-            'name avartar_url address rate',
+            'name avartar_url province star experienceYear',
           );
 
           lawyerList = users.map((user) => ({

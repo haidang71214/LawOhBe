@@ -1,16 +1,26 @@
 import { Prop, Schema } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model, Types, Schema as MongooseSchema } from 'mongoose';
 import { BaseSchema, createSchema } from './base.schema/base.schema';
 import { ETypeLawyer } from './enums';
 
 @Schema({ timestamps: true, collection: 'bookings' })
 export class Booking extends BaseSchema {
   // Client who creates the booking
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: 'User',
+    required: true,
+    index: true,
+  })
   client_id: Types.ObjectId;
 
   // Lawyer booked
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: 'User',
+    required: true,
+    index: true,
+  })
   lawyer_id: Types.ObjectId;
 
   @Prop({ index: true })

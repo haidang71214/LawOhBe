@@ -124,6 +124,15 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Count an event; the counter disappears after ttlSeconds. */
+  async increment(key: string, ttlSeconds: number): Promise<number> {
+    const count = await this.client.incr(key);
+    if (count === 1) {
+      await this.client.expire(key, ttlSeconds);
+    }
+    return count;
+  }
+
   async acquireLock(key: string, ttlSeconds: number = 5): Promise<boolean> {
     try {
       const result = await this.client.set(

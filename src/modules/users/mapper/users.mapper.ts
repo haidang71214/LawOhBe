@@ -9,6 +9,25 @@ export class UsersMapper {
     return toDto(UserItemResponseDto, user);
   }
 
+  /** The part of a profile that strangers may see. */
+  toPublicDto(user: any) {
+    const fields = [
+      '_id',
+      'name',
+      'avartar_url',
+      'role',
+      'province',
+      'description',
+      'experienceYear',
+      'star',
+    ];
+    return Object.fromEntries(
+      fields
+        .filter((key) => user?.[key] != null)
+        .map((key) => [key, user[key]]),
+    );
+  }
+
   toListResponseDto(
     users: User[],
     total: number,

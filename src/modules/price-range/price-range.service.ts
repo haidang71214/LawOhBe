@@ -1,3 +1,4 @@
+import { ETypeLawyer } from 'libs/schemas/enums';
 import {
   BadRequestException,
   HttpStatus,
@@ -32,12 +33,20 @@ export class PriceRangeService {
     private readonly redisService: RedisService,
   ) {}
 
+  private parseType(type: string): ETypeLawyer {
+    const value = type?.trim()?.toUpperCase() as ETypeLawyer;
+    if (!Object.values(ETypeLawyer).includes(value)) {
+      throw new BadRequestException(`Unknown specialization: ${type}`);
+    }
+    return value;
+  }
+
   async createCustomPrice(
     userId: string,
     body: CustomPriceRangeDto,
   ): Promise<ResponseDto<CustomPriceItemResponseDto>> {
     const { Type, price, description } = body;
-    const normalizedType = Type?.trim()?.toUpperCase();
+    const normalizedType = this.parseType(Type);
     const checkPrice = await this.priceRangeRepository.findOne({
       type: normalizedType as any,
     });
@@ -87,6 +96,11 @@ export class PriceRangeService {
         HttpStatus.OK,
       );
     }
+    if (!checkPrice) {
+      throw new BadRequestException(
+        `No market price range has been set for ${normalizedType} yet. Please contact an admin.`,
+      );
+    }
     const formattedMinPrice = checkPrice?.minPrice?.toLocaleString('en-US');
     const formattedMaxPrice = checkPrice?.maxPrice?.toLocaleString('en-US');
     throw new BadRequestException(
@@ -112,7 +126,7 @@ export class PriceRangeService {
 
     const page = Math.max(1, Number(queryDto?.page) || 1);
     const limit = Math.max(1, Number(queryDto?.limit) || 10);
-    const filter = getDeletedFilter(queryDto?.status_deleted);
+    const filter = getDeletedFilter();
 
     const { data: results, total } =
       await this.priceRangeRepository.findWithPagination(filter, page, limit);
@@ -140,7 +154,7 @@ export class PriceRangeService {
   async findPriceRangeByType(
     id: string,
   ): Promise<ResponseDto<MarketPriceRangeItemResponseDto>> {
-    const normalizedType = id?.trim()?.toUpperCase();
+    const normalizedType = this.parseType(id);
     const cacheKey = `cache:price_range:detail:${normalizedType}`;
     const cached =
       await this.redisService.get<MarketPriceRangeItemResponseDto>(cacheKey);
@@ -188,7 +202,7 @@ export class PriceRangeService {
         'Minimum price cannot be greater than or equal to maximum price',
       );
     }
-    const normalizedType = type?.trim()?.toUpperCase();
+    const normalizedType = this.parseType(type);
 
     // 1. Batch update CustomPrices that exceed maxPrice or are below minPrice
     await Promise.all([
@@ -234,7 +248,7 @@ export class PriceRangeService {
     body: updatePriceBylawyerDto,
   ): Promise<ResponseDto<CustomPriceItemResponseDto>> {
     const { Type, price, description } = body;
-    const normalizedType = Type?.trim()?.toUpperCase();
+    const normalizedType = this.parseType(Type);
     const checkPrice = await this.priceRangeRepository.findOne({
       type: normalizedType as any,
     });
@@ -285,6 +299,11 @@ export class PriceRangeService {
         } as CustomPriceItemResponseDto,
         'Custom price updated successfully',
         HttpStatus.OK,
+      );
+    }
+    if (!checkPrice) {
+      throw new BadRequestException(
+        `No market price range has been set for ${normalizedType} yet. Please contact an admin.`,
       );
     }
     const formattedMinPrice = checkPrice?.minPrice?.toLocaleString('en-US');

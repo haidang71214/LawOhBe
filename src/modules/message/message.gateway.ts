@@ -1,14 +1,24 @@
-import { Logger } from '@nestjs/common';
+import { Inject, Logger, forwardRef } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import {
-  WebSocketGateway,
-  WebSocketServer,
-  SubscribeMessage,
-  MessageBody,
   ConnectedSocket,
+  MessageBody,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  SubscribeMessage,
+  WebSocketGateway,
+  WebSocketServer,
 } from '@nestjs/websockets';
+import { Types } from 'mongoose';
 import { Server, Socket } from 'socket.io';
+import { KeyService } from 'src/shared/key/key.service';
+import { ConversationRepository } from './repository/conversation.repository';
+
+interface TypingPayload {
+  conversationId?: string;
+  /** Misspelled by older clients */
+  conversastionId?: string;
+}
 
 @WebSocketGateway({
   cors: {
@@ -28,71 +38,78 @@ export class MessageGateway
   @WebSocketServer()
   server: Server;
 
-  handleConnection(socket: Socket) {
-    const userId =
-      socket.handshake.auth?.userId || socket.handshake.query?.userId;
-    this.logger.log(
-      `[Socket Connect] Client connected: socketId=${socket.id}, userId=${userId || 'anonymous'}`,
-    );
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly keyService: KeyService,
+    @Inject(forwardRef(() => ConversationRepository))
+    private readonly conversationRepository: ConversationRepository,
+  ) {}
 
-    if (userId && userId !== 'undefined' && userId !== 'null') {
-      this.addOnlineUser(userId, socket);
-    }
+  handleConnection(socket: Socket) {
+    this.authenticate(socket, socket.handshake.auth?.token);
   }
 
   handleDisconnect(socket: Socket) {
-    this.logger.log(
-      `[Socket Disconnect] Client disconnected: socketId=${socket.id}`,
-    );
     this.removeOnlineUser(socket);
   }
 
-  @SubscribeMessage('joinRoom')
-  handleJoinRoom(
-    @MessageBody() roomId: string,
+  /**
+   * Who is on the other end comes from the signed token only. A user id sent by
+   * the client proves nothing: anyone could read someone else's messages.
+   */
+  private authenticate(socket: Socket, token: unknown): boolean {
+    if (typeof token !== 'string' || !token) return false;
+    try {
+      const decoded = this.jwtService.verify(token.replace(/^Bearer\s+/i, ''), {
+        secret: this.keyService.getPublicKey(),
+        algorithms: ['RS256'],
+      });
+      const userId = decoded?.data?.userId;
+      if (!userId) return false;
+      this.addOnlineUser(String(userId), socket);
+      return true;
+    } catch (error: any) {
+      this.logger.debug(`Socket ${socket.id} rejected: ${error.message}`);
+      return false;
+    }
+  }
+
+  // Dành cho client đăng nhập sau khi đã mở kết nối
+  @SubscribeMessage('userLogin')
+  handleUserLogin(
+    @MessageBody() data: { token?: string } | string,
     @ConnectedSocket() socket: Socket,
   ) {
-    this.logger.log(
-      `[Event: joinRoom] socketId=${socket.id}, payload roomId=${JSON.stringify(roomId)}`,
+    if (socket.data?.userId) return;
+    this.authenticate(socket, typeof data === 'object' ? data?.token : null);
+  }
+
+  @SubscribeMessage('joinRoom')
+  async handleJoinRoom(
+    @MessageBody() conversationId: string,
+    @ConnectedSocket() socket: Socket,
+  ) {
+    const userId = socket.data?.userId;
+    if (!userId || !Types.ObjectId.isValid(conversationId)) return;
+
+    const conversation =
+      await this.conversationRepository.findById(conversationId);
+    const isParticipant = conversation?.participants?.some(
+      (participant) => participant.toString() === userId,
     );
-    if (roomId) {
-      socket.join(roomId);
-      this.logger.log(
-        `[Socket Room] socketId=${socket.id} joined room=${roomId}`,
-      );
+    if (isParticipant) {
+      await socket.join(conversationId);
     }
   }
 
   @SubscribeMessage('leaveRoom')
-  handleLeaveRoom(
-    @MessageBody() roomId: string,
+  async handleLeaveRoom(
+    @MessageBody() conversationId: string,
     @ConnectedSocket() socket: Socket,
   ) {
-    this.logger.log(
-      `[Event: leaveRoom] socketId=${socket.id}, payload roomId=${JSON.stringify(roomId)}`,
-    );
-    if (roomId) {
-      socket.leave(roomId);
-      this.logger.log(
-        `[Socket Room] socketId=${socket.id} left room=${roomId}`,
-      );
-    }
-  }
-
-  // User đăng nhập / kết nối room cá nhân
-  @SubscribeMessage('userLogin')
-  handleUserLogin(
-    @MessageBody() data: string | { userId: string },
-    @ConnectedSocket() socket: Socket,
-  ) {
-    const userId =
-      typeof data === 'object' && data?.userId
-        ? data.userId
-        : typeof data === 'string'
-          ? data
-          : '';
-    if (userId && userId !== 'undefined' && userId !== 'null') {
-      this.addOnlineUser(userId, socket);
+    // The personal room must survive, it carries notifications
+    if (conversationId && conversationId !== socket.data?.userId) {
+      await socket.leave(conversationId);
     }
   }
 
@@ -102,6 +119,7 @@ export class MessageGateway
     @MessageBody() targetUserId: string,
     @ConnectedSocket() socket: Socket,
   ) {
+    if (!socket.data?.userId) return;
     const isOnline = this.userSocketsCount.has(targetUserId);
     socket.emit('userOnlineStatus', { userId: targetUserId, isOnline });
   }
@@ -109,68 +127,43 @@ export class MessageGateway
   // Lấy danh sách toàn bộ ID đang online
   @SubscribeMessage('getOnlineUsers')
   handleGetOnlineUsers(@ConnectedSocket() socket: Socket) {
+    if (!socket.data?.userId) return;
     socket.emit('onlineUsersList', Array.from(this.userSocketsCount.keys()));
   }
 
   @SubscribeMessage('typing')
   handleUserTyping(
-    @MessageBody()
-    data: { userId: string; conversastionId?: string; conversationId?: string },
+    @MessageBody() data: TypingPayload,
     @ConnectedSocket() socket: Socket,
   ) {
-    this.logger.log(
-      `[Event: typing] socketId=${socket.id}, payload=${JSON.stringify(data)}`,
-    );
-    const roomId = data?.conversationId || data?.conversastionId;
-    if (roomId) {
-      socket.to(roomId).emit('userTyping', data.userId);
-      this.logger.log(
-        `[Broadcast typing] Emitted userTyping (userId: ${data?.userId}) to room=${roomId}`,
-      );
-    } else {
-      this.logger.warn(
-        `[Event: typing] Missing roomId in payload from socketId=${socket.id}`,
-      );
-    }
+    this.relayTyping('userTyping', data, socket);
   }
 
   @SubscribeMessage('stopTyping')
   handleUserStopTyping(
-    @MessageBody()
-    data: { userId: string; conversastionId?: string; conversationId?: string },
+    @MessageBody() data: TypingPayload,
     @ConnectedSocket() socket: Socket,
   ) {
-    this.logger.log(
-      `[Event: stopTyping] socketId=${socket.id}, payload=${JSON.stringify(data)}`,
-    );
+    this.relayTyping('userStopTyping', data, socket);
+  }
+
+  private relayTyping(event: string, data: TypingPayload, socket: Socket) {
     const roomId = data?.conversationId || data?.conversastionId;
-    if (roomId) {
-      socket.to(roomId).emit('userStopTyping', data.userId);
-      this.logger.log(
-        `[Broadcast stopTyping] Emitted userStopTyping (userId: ${data?.userId}) to room=${roomId}`,
-      );
-    } else {
-      this.logger.warn(
-        `[Event: stopTyping] Missing roomId in payload from socketId=${socket.id}`,
-      );
+    if (roomId && socket.rooms.has(roomId)) {
+      socket.to(roomId).emit(event, socket.data.userId);
     }
   }
 
   // --- Helper Methods xử lý Online / Offline ---
+
   private addOnlineUser(userId: string, socket: Socket) {
-    socket.join(`${userId}`);
-    const prevUserId = socket.data?.userId;
+    // Tránh tăng count nhiều lần trên cùng 1 socket
+    if (socket.data?.userId === userId) return;
 
-    // Tránh tăng count nhiều lần trên cùng 1 socket nếu FE emit userLogin lặp lại
-    if (prevUserId === userId) return;
-
+    void socket.join(userId);
     socket.data.userId = userId;
     const currentCount = this.userSocketsCount.get(userId) || 0;
     this.userSocketsCount.set(userId, currentCount + 1);
-
-    this.logger.log(
-      `[User Online] userId=${userId}, activeTabs=${currentCount + 1}`,
-    );
 
     // Nếu vừa mở tab đầu tiên -> Phát sự kiện Online cho tất cả người khác
     if (currentCount === 0) {
@@ -183,17 +176,12 @@ export class MessageGateway
     if (!userId) return;
 
     const currentCount = (this.userSocketsCount.get(userId) || 1) - 1;
-
     if (currentCount <= 0) {
       this.userSocketsCount.delete(userId);
-      this.logger.log(`[User Offline] userId=${userId} has closed all tabs`);
       // Bắn sự kiện Offline cho tất cả client
       this.server.emit('userOffline', userId);
     } else {
       this.userSocketsCount.set(userId, currentCount);
-      this.logger.log(
-        `[User Tab Closed] userId=${userId}, remainingTabs=${currentCount}`,
-      );
     }
   }
 }

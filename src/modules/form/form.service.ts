@@ -65,7 +65,7 @@ export class FormService {
     const page = Math.max(1, Number(dto?.page) || 1);
     const limit = Math.max(1, Number(dto?.limit) || 10);
 
-    const filter: any = getDeletedFilter(dto?.status_deleted);
+    const filter: any = getDeletedFilter();
     if (dto?.type) {
       filter.type = dto.type;
     }

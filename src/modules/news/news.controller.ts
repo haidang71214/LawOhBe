@@ -13,6 +13,7 @@ import {
 import { NewsService } from './news.service';
 import {
   CreateNewsDto,
+  UpdateNewsDto,
   ResponseDto,
   NewsItemResponseDto,
   NewsListResponseDataDto,
@@ -22,7 +23,12 @@ import {
 import { ApiConsumes, ApiTags } from '@nestjs/swagger';
 import { FilesInterceptor } from '@nestjs/platform-express';
 import { CloudUploadService } from 'src/shared/cloudinary/cloudUpload.service';
-import { AuthorizerDecorator, RoleDecorator, UserData } from 'libs/decorators';
+import {
+  AuthorizerDecorator,
+  RoleDecorator,
+  UserData,
+  OptionalUserData,
+} from 'libs/decorators';
 import { AuthorizedMetadata } from 'libs/interfaces/auth/authorize.response';
 import { USER_ROLE } from 'libs/constant';
 import { PaginationQueryDto } from 'libs/dto/pagination.dto';
@@ -83,10 +89,12 @@ export class NewsController {
   }
 
   @Get('/:id')
+  @AuthorizerDecorator({ secured: false, optional: true })
   async getNewsById(
     @Param('id') id: string,
+    @OptionalUserData() viewer?: AuthorizedMetadata,
   ): Promise<ResponseDto<NewsItemResponseDto>> {
-    return this.newsService.getNewsById(id);
+    return this.newsService.getNewsById(id, viewer);
   }
 
   @Patch('/:id/approve')
@@ -121,12 +129,37 @@ export class NewsController {
     return this.newsService.moderateNews(id, body, user.userId);
   }
 
+  @Patch('/:id')
+  @ApiConsumes('multipart/form-data')
+  @AuthorizerDecorator({ secured: true })
+  @RoleDecorator(USER_ROLE.LAWYER)
+  @UseInterceptors(FilesInterceptor('imgs'))
+  async updateNews(
+    @Param('id') id: string,
+    @Body() updateNewsDto: UpdateNewsDto,
+    @UserData() user: AuthorizedMetadata,
+    @UploadedFiles() files?: Array<Express.Multer.File>,
+  ): Promise<ResponseDto<NewsItemResponseDto>> {
+    if (files?.length) {
+      const uploads = await this.cloudUploadService.uploadMultipleImages(
+        files,
+        'imageNews',
+      );
+      // The first image is the cover, so new uploads go first
+      updateNewsDto.image_urls = [
+        ...uploads.map((upload) => upload.secure_url),
+        ...(updateNewsDto.image_urls || []),
+      ];
+    }
+    return this.newsService.updateNews(id, updateNewsDto, user);
+  }
+
   @Delete('/:id')
   @AuthorizerDecorator({ secured: true })
   async removeNews(
     @Param('id') id: string,
     @UserData() user: AuthorizedMetadata,
   ): Promise<ResponseDto<null>> {
-    return this.newsService.removeNews(id, user.userId);
+    return this.newsService.removeNews(id, user);
   }
 }

@@ -1,5 +1,9 @@
+import { USER_ROLE } from 'libs/constant';
+import { AuthorizedMetadata } from 'libs/interfaces/auth/authorize.response';
+import { clientUrl } from 'libs/utils/client-url.util';
 import {
   BadRequestException,
+  ForbiddenException,
   HttpStatus,
   Injectable,
   Logger,
@@ -7,6 +11,7 @@ import {
 } from '@nestjs/common';
 import {
   CreateNewsDto,
+  UpdateNewsDto,
   ResponseDto,
   NewsItemResponseDto,
   NewsListResponseDataDto,
@@ -23,6 +28,8 @@ import { InjectModel } from '@nestjs/mongoose';
 import { ENewsStatus, User, UserModelName } from 'libs/schemas';
 import { AcceptRejectAction } from 'libs/constant';
 import { EmailService } from 'src/shared/email/email.service';
+
+const AUTHOR_FIELDS = 'name email avartar_url role';
 
 @Injectable()
 export class NewsService {
@@ -93,7 +100,7 @@ export class NewsService {
             .sendMail(
               admin.email,
               `[LawOh] New News Article Needs Review: "${mainTitle || 'Untitled'}"`,
-              `Hi Admin,\n\nLawyer "${authorName}" just submitted a new news article that needs your review.\n\n- Title: "${mainTitle || 'Untitled'}"\n- Category: ${type || 'General'}\n\nPlease review it at: http://localhost:3002/admin\n\nThanks!`,
+              `Hi Admin,\n\nLawyer "${authorName}" just submitted a new news article that needs your review.\n\n- Title: "${mainTitle || 'Untitled'}"\n- Category: ${type || 'General'}\n\nPlease review it at: ${clientUrl('/admin')}\n\nThanks!`,
             )
             .catch((mailErr: any) =>
               this.logger.error(
@@ -165,7 +172,7 @@ export class NewsService {
 
     const filter: any = {
       $or: [{ status: ENewsStatus.ACCEPT }, { isAccept: true }],
-      ...getDeletedFilter(queryDto?.status_deleted),
+      ...getDeletedFilter(),
     };
 
     const { data: response, total } =
@@ -174,7 +181,7 @@ export class NewsService {
         page,
         limit,
         { createdAt: -1 },
-        'userId',
+        { path: 'userId', select: AUTHOR_FIELDS },
       );
 
     const resultData = this.newsMapper.toListResponseDto(
@@ -222,7 +229,7 @@ export class NewsService {
       page,
       limit,
       { createdAt: -1 },
-      'userId',
+      { path: 'userId', select: AUTHOR_FIELDS },
     );
 
     return ResponseDto.success(
@@ -232,32 +239,93 @@ export class NewsService {
     );
   }
 
-  async getNewsById(id: string): Promise<ResponseDto<NewsItemResponseDto>> {
-    const cacheKey = `cache:news:detail:${id}`;
-    const cached = await this.redisService.get<NewsItemResponseDto>(cacheKey);
-    if (cached) {
-      return ResponseDto.success(
-        cached,
-        'News details retrieved successfully (cached)',
-        HttpStatus.OK,
-      );
+  async getNewsById(
+    id: string,
+    viewer?: AuthorizedMetadata,
+  ): Promise<ResponseDto<NewsItemResponseDto>> {
+    const cacheKey = REDIS_KEYS.NEWS_DETAIL(id);
+    let news = await this.redisService.get<NewsItemResponseDto>(cacheKey);
+    if (!news) {
+      const response = await this.newsRepository.findById(id, {
+        path: 'userId',
+        select: AUTHOR_FIELDS,
+      });
+      if (!response) {
+        throw new NotFoundException('News not found');
+      }
+      news = this.newsMapper.toResponseDto(response);
+      await this.redisService.set(cacheKey, news, REDIS_TTL.TEN_MINUTES);
     }
 
-    const response = await this.newsRepository.findById(id, 'userId');
-    if (!response) {
+    // Drafts and rejected articles are for the author and admins only
+    const isPublished = news.isAccept || news.status === ENewsStatus.ACCEPT;
+    if (!isPublished && !this.canManage(news.userId, viewer)) {
       throw new NotFoundException('News not found');
     }
-
-    const result = this.newsMapper.toResponseDto(response);
-    await this.redisService.set(
-      cacheKey,
-      result,
-      REDIS_TTL.TEN_MINUTES || REDIS_TTL.FIFTEEN_MINUTES,
+    return ResponseDto.success(
+      news,
+      'News details retrieved successfully',
+      HttpStatus.OK,
     );
+  }
+
+  private canManage(author: any, viewer?: AuthorizedMetadata): boolean {
+    return (
+      viewer?.role === USER_ROLE.ADMIN ||
+      (!!viewer && (author?._id ?? author)?.toString() === viewer.userId)
+    );
+  }
+
+  /** The author changes an article; it then goes back to the review queue. */
+  async updateNews(
+    id: string,
+    dto: UpdateNewsDto,
+    viewer: AuthorizedMetadata,
+  ): Promise<ResponseDto<NewsItemResponseDto>> {
+    const news = await this.newsRepository.findById(id);
+    if (!news) {
+      throw new NotFoundException('News not found');
+    }
+    if (news.userId?.toString() !== viewer.userId) {
+      throw new ForbiddenException('You can only edit your own articles');
+    }
+
+    const { type, mainTitle, content, image_urls } = dto;
+    const changes = Object.fromEntries(
+      Object.entries({
+        type,
+        mainTitle,
+        content,
+        image_url: image_urls,
+      }).filter(([, value]) => value !== undefined),
+    );
+    const updated = await this.newsRepository.findByIdAndUpdate(id, {
+      ...changes,
+      status: ENewsStatus.PENDING,
+      isAccept: false,
+      rejectReason: '',
+    });
+    await this.redisService.delByPattern('cache:news:*');
+
+    const admins = await this.userModel.find({ role: 'admin' });
+    for (const admin of admins) {
+      try {
+        await this.notificationService.createNotification({
+          recipient_id: admin._id.toString(),
+          sender_id: viewer.userId,
+          title: 'Article Updated, Pending Approval',
+          content: `"${updated?.mainTitle || 'Untitled'}" was edited and needs a new review.`,
+          type: 'NEWS_PENDING',
+          metadata: { reference_id: id, target_url: '/admin' },
+        });
+      } catch (error: any) {
+        this.logger.error(`Failed to notify admin: ${error.message}`);
+      }
+    }
 
     return ResponseDto.success(
-      result,
-      'News details retrieved successfully',
+      this.newsMapper.toResponseDto(updated!),
+      'News updated and sent for review',
       HttpStatus.OK,
     );
   }
@@ -312,7 +380,7 @@ export class NewsService {
           await this.emailService.sendMail(
             author.email,
             `[LawOh] Your News Article Has Been Approved: "${response.mainTitle || ''}"`,
-            `Hi ${author.name || 'Author'},\n\nCongratulations! Your article "${response.mainTitle || ''}" has been approved and published on LawOh Gazette.\n\nView it at: http://localhost:3002/news/${response._id}\n\nThanks!`,
+            `Hi ${author.name || 'Author'},\n\nCongratulations! Your article "${response.mainTitle || ''}" has been approved and published on LawOh Gazette.\n\nView it at: ${clientUrl(`/news/${response._id}`)}\n\nThanks!`,
           );
         }
       } catch (mailErr: any) {
@@ -383,7 +451,7 @@ export class NewsService {
           await this.emailService.sendMail(
             author.email,
             `[LawOh] Your News Article Has Been Rejected: "${news.mainTitle || ''}"`,
-            `Hi ${author.name || 'Author'},\n\nYour article "${news.mainTitle || ''}" was rejected by the administration team.\n\nReason / Feedback: ${reason || 'Does not meet editorial guidelines'}\n\nYou can review, update, or resubmit your article at: http://localhost:3002/newsSelf\n\nThanks!`,
+            `Hi ${author.name || 'Author'},\n\nYour article "${news.mainTitle || ''}" was rejected by the administration team.\n\nReason / Feedback: ${reason || 'Does not meet editorial guidelines'}\n\nYou can review, update, or resubmit your article at: ${clientUrl('/newsSelf')}\n\nThanks!`,
           );
         }
       } catch (mailErr: any) {
@@ -414,7 +482,18 @@ export class NewsService {
     throw new BadRequestException('Invalid moderation action');
   }
 
-  async removeNews(id: string, userId: string): Promise<ResponseDto<null>> {
+  async removeNews(
+    id: string,
+    viewer: AuthorizedMetadata,
+  ): Promise<ResponseDto<null>> {
+    const news = await this.newsRepository.findById(id);
+    if (!news) {
+      throw new NotFoundException('News not found to delete');
+    }
+    if (!this.canManage(news.userId, viewer)) {
+      throw new ForbiddenException('You can only delete your own articles');
+    }
+
     // Actual Soft Delete on remove/delete API
     const deleteNews = await this.newsRepository.findByIdAndUpdate(
       id,

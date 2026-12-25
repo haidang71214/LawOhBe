@@ -1,7 +1,6 @@
 import {
   CanActivate,
   ExecutionContext,
-  ForbiddenException,
   Inject,
   Injectable,
   Logger,
@@ -20,6 +19,7 @@ import {
   AuthorizedMetadata,
   AuthorizeResponse,
 } from 'libs/interfaces/auth/authorize.response';
+import { AuthorizerOptions } from 'libs/decorators/authorizer.decorator';
 import { InjectModel } from '@nestjs/mongoose';
 import { User, UserModelName } from 'libs/schemas';
 import { Model } from 'mongoose';
@@ -39,15 +39,20 @@ export class UserGuard implements CanActivate {
   canActivate(
     ctx: ExecutionContext,
   ): boolean | Promise<boolean> | Observable<boolean> {
-    const authOption = this.reflector.get<{ secured: boolean }>(
+    const authOption = this.reflector.get<AuthorizerOptions>(
       MetadataKeys.SECURED,
       ctx.getHandler(),
     );
     const request = ctx.switchToHttp().getRequest();
-    if (!authOption?.secured) {
-      return true;
+
+    if (authOption?.secured) {
+      return this.verifyToken(request);
     }
-    return this.verifyToken(request);
+    if (authOption?.optional && request.headers?.authorization) {
+      // A bad token on a public route just means "anonymous"
+      return this.verifyToken(request).catch(() => true);
+    }
+    return true;
   }
 
   private async verifyToken(request: any): Promise<boolean> {
@@ -98,10 +103,11 @@ export class UserGuard implements CanActivate {
 
       return true;
     } catch (error: any) {
-      this.logger.error(`Token verification failed: ${error.message}`);
+      this.logger.warn(`Token verification failed: ${error.message}`);
+      // 401 (not 403) so clients know they can use their refresh token
       throw error instanceof UnauthorizedException
         ? error
-        : new ForbiddenException(error.message);
+        : new UnauthorizedException(error.message);
     }
   }
 

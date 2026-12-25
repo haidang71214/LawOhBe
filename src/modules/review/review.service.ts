@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   HttpStatus,
   Injectable,
   NotFoundException,
@@ -36,18 +37,26 @@ export class ReviewService {
       throw new NotFoundException('Lawyer not found');
     }
 
-    // Check if client had a completed consultation with this lawyer
-    const completedBooking = await this.bookingRepository.findOne({
+    // One review per finished consultation with this lawyer
+    const consultations = await this.bookingRepository.countDocuments({
       client_id,
       lawyer_id,
-      status: { $in: ['done', 'paid'] },
-      isDeleted: { $ne: true },
+      $or: [
+        { status: 'done' },
+        { status: 'paid', booking_end: { $lte: new Date() } },
+      ],
     });
-
-    if (!completedBooking) {
+    if (consultations === 0) {
       throw new BadRequestException(
         'You can only review lawyers after completing a consultation.',
       );
+    }
+    const reviewed = await this.reviewRepository.countDocuments({
+      client_id,
+      lawyer_id,
+    });
+    if (reviewed >= consultations) {
+      throw new ConflictException('You have already reviewed this lawyer.');
     }
 
     const newReview = await this.reviewRepository.create({
@@ -73,6 +82,7 @@ export class ReviewService {
     // Invalidate reviews and lawyer cache
     await this.redisService.delByPattern(`cache:reviews:${lawyer_id}:*`);
     await this.redisService.delByPattern('cache:lawyers:*');
+    await this.redisService.delByPattern('cache:users:detail:*');
 
     return ResponseDto.success(
       null,
@@ -101,7 +111,7 @@ export class ReviewService {
 
     const filter: any = {
       lawyer_id,
-      ...getDeletedFilter(queryDto?.status_deleted),
+      ...getDeletedFilter(),
     };
 
     const { data, total } = await this.reviewRepository.findWithPagination(
@@ -109,7 +119,7 @@ export class ReviewService {
       page,
       limit,
       { createdAt: -1 },
-      { path: 'client_id', model: 'User' },
+      { path: 'client_id', model: 'User', select: 'name avartar_url' },
     );
 
     const resultData = this.reviewMapper.toListResponseDto(

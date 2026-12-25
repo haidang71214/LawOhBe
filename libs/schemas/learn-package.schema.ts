@@ -25,6 +25,13 @@ export class LearnPackage extends BaseSchema {
   @Prop()
   learn_end: Date;
 
+  @Prop({ default: 1, min: 1 })
+  durationMonths: number;
+
+  // Selling points shown on the package card
+  @Prop({ type: [String], default: [] })
+  features: string[];
+
   @Prop({ default: true })
   is_active: boolean;
 }

@@ -1,5 +1,8 @@
-﻿import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty } from '@nestjs/swagger';
+import { ToStringArray } from 'libs/decorators/transform.decorator';
 import {
+  IsArray,
+  IsEnum,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -36,8 +39,11 @@ export class RequestLawyerRoleDto {
     example: ['CIVIL', 'CORPORATE'],
     required: false,
   })
+  @ToStringArray()
   @IsOptional()
-  type_lawyer?: any;
+  @IsArray()
+  @IsEnum(ETypeLawyer, { each: true })
+  type_lawyer?: ETypeLawyer[];
 
   @ApiProperty({
     type: [String],
@@ -45,16 +51,22 @@ export class RequestLawyerRoleDto {
     description: 'List of lawyer sub-specializations',
     required: false,
   })
+  @ToStringArray()
   @IsOptional()
-  sub_type_lawyers?: any;
+  @IsArray()
+  @IsString({ each: true })
+  sub_type_lawyers?: string[];
 
   @ApiProperty({
     type: [String],
     required: false,
     description: 'List of existing certificate image URLs',
   })
+  @ToStringArray({ splitComma: false })
   @IsOptional()
-  certificate?: any;
+  @IsArray()
+  @IsString({ each: true })
+  certificate?: string[];
 
   @ApiProperty({
     type: [String],

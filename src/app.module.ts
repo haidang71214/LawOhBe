@@ -1,3 +1,4 @@
+import { ReferenceIdsMigration } from './migrations/reference-ids.migration';
 import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -22,6 +23,7 @@ import { RedisModule } from './shared/redis/redis.module';
 import { FormModule } from './modules/form/form.module';
 import { MessageModule } from './modules/message/message.module';
 import { ClassificationModule } from './modules/classification/classification.module';
+import { VideoCallModule } from './modules/video-call/video-call.module';
 import { VideoModule } from './modules/video/video.module';
 import { CommentModule } from './modules/comment/comment.module';
 import { NewsModule } from './modules/news/news.module';
@@ -68,6 +70,7 @@ import { HealthModule } from './health/health.module';
     MessageModule,
     ClassificationModule,
     VideoModule,
+    VideoCallModule,
     CommentModule,
     NewsModule,
     LearnPackageModule,
@@ -78,6 +81,7 @@ import { HealthModule } from './health/health.module';
   controllers: [AppController],
   providers: [
     AppService,
+    ReferenceIdsMigration,
     {
       provide: APP_GUARD,
       useClass: CustomThrottlerGuard,

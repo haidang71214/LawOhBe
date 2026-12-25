@@ -1,13 +1,16 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsNotEmpty } from 'class-validator';
+import { IsNotEmpty, IsString, MinLength } from 'class-validator';
 
 export class changePass {
   @ApiProperty()
   @IsNotEmpty()
+  @IsString()
+  @MinLength(6)
   newPass: string;
 
   @ApiProperty()
   @IsNotEmpty()
+  @IsString()
   resetToken: string;
 }
 

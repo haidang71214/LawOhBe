@@ -3,14 +3,14 @@ import {
   ApiProperty,
   ApiPropertyOptional,
 } from '@nestjs/swagger';
-import { IsNotEmpty, IsOptional, IsString } from 'class-validator';
+import { IsEnum, IsOptional, IsString } from 'class-validator';
 import { VideoLawCategory } from 'libs/schemas';
 
 export class CreateVideoDto {
   @ApiProperty({
     enum: VideoLawCategory,
   })
-  @IsNotEmpty()
+  @IsEnum(VideoLawCategory)
   categories: VideoLawCategory;
 
   @ApiProperty({ type: 'string', format: 'binary', required: false })

@@ -6,7 +6,11 @@ import { BookingRepository } from '../booking/repository/booking.repository';
 import { RedisService } from 'src/shared/redis';
 import { getModelToken } from '@nestjs/mongoose';
 import { UserModelName } from 'libs/schemas';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 
 describe('ReviewService (Unit Test)', () => {
   let service: ReviewService;
@@ -22,11 +26,12 @@ describe('ReviewService (Unit Test)', () => {
     reviewRepository = {
       create: jest.fn(),
       findByLawyerId: jest.fn(),
+      countDocuments: jest.fn().mockResolvedValue(0),
       findWithPagination: jest.fn(),
     };
 
     bookingRepository = {
-      findOne: jest.fn(),
+      countDocuments: jest.fn().mockResolvedValue(1),
     };
 
     userModel = {
@@ -72,7 +77,7 @@ describe('ReviewService (Unit Test)', () => {
 
   it('should throw BadRequestException if client has no completed/paid consultation with this lawyer (spam prevention)', async () => {
     userModel.findById.mockResolvedValueOnce({ _id: mockLawyerId });
-    bookingRepository.findOne.mockResolvedValueOnce(null); // no completed booking
+    bookingRepository.countDocuments.mockResolvedValueOnce(0); // no completed booking
 
     await expect(
       service.createReview(
@@ -85,10 +90,6 @@ describe('ReviewService (Unit Test)', () => {
 
   it('should create review and update lawyer average rating correctly (Math.round 1 decimal)', async () => {
     userModel.findById.mockResolvedValueOnce({ _id: mockLawyerId });
-    bookingRepository.findOne.mockResolvedValueOnce({
-      _id: 'booking_123',
-      status: 'paid',
-    });
     reviewRepository.create.mockResolvedValueOnce({
       _id: 'review_1',
       rating: 4,
@@ -112,5 +113,18 @@ describe('ReviewService (Unit Test)', () => {
         star: 4.3,
       }),
     );
+  });
+
+  it('should allow one review per consultation', async () => {
+    userModel.findById.mockResolvedValueOnce({ _id: mockLawyerId });
+    reviewRepository.countDocuments.mockResolvedValueOnce(1);
+
+    await expect(
+      service.createReview(
+        { rating: 1, comment: 'Again' },
+        mockLawyerId,
+        mockClientId,
+      ),
+    ).rejects.toThrow(ConflictException);
   });
 });

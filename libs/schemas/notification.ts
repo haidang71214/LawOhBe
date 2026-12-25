@@ -1,14 +1,19 @@
 import { Prop, Schema } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model, Types, Schema as MongooseSchema } from 'mongoose';
 import { BaseSchema, createSchema } from './base.schema/base.schema';
 // mình nghĩ là mình sẽ thiết kế mở notification -> add chay vào socket.
 @Schema({ timestamps: true, collection: 'notifications' })
 export class Notification extends BaseSchema {
   // người nhận
-  @Prop({ type: Types.ObjectId, ref: 'User', required: true, index: true })
+  @Prop({
+    type: MongooseSchema.Types.ObjectId,
+    ref: 'User',
+    required: true,
+    index: true,
+  })
   recipient_id: Types.ObjectId;
   // người đọc
-  @Prop({ type: Types.ObjectId, ref: 'User' })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User' })
   sender_id: Types.ObjectId;
 
   @Prop({ required: true })

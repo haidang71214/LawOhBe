@@ -4,7 +4,9 @@ import { AppModule } from './app.module';
 import { ConfigService } from '@nestjs/config';
 import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { EventEmitter } from 'events';
 import { ExpressPeerServer } from 'peer';
+import * as cookieParser from 'cookie-parser';
 import { Logger } from 'nestjs-pino';
 import { AllExceptionsFilter } from 'libs/interceptor/http-exception.filter';
 import { ResponseTransformInterceptor } from 'libs/interceptor/Exception.interceptor';
@@ -26,10 +28,19 @@ async function bootstrap() {
     }
 
     const expressApp = app.getHttpAdapter().getInstance();
+    // One reverse proxy (nginx) in front: take the client IP from it
+    expressApp.set('trust proxy', 1);
+    app.use(cookieParser());
     const httpServer = app.getHttpServer();
-    const peerServer = ExpressPeerServer(httpServer, {
-      path: '/',
+    // PeerJS answers 400 to every WebSocket upgrade that is not its own, which
+    // cut Socket.IO off. Hand it only the upgrades under /peerjs.
+    const peerUpgrades = new EventEmitter();
+    httpServer.on('upgrade', (request, socket, head) => {
+      if (request.url?.startsWith('/peerjs')) {
+        peerUpgrades.emit('upgrade', request, socket, head);
+      }
     });
+    const peerServer = ExpressPeerServer(peerUpgrades as any, { path: '/' });
     expressApp.use('/peerjs', peerServer);
 
     app.useGlobalPipes(

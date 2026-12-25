@@ -16,6 +16,11 @@ export class UsersRepository extends BaseRepository<User> {
     return this.findOne({ email });
   }
 
+  /** Only for checking a login: the hash is hidden everywhere else. */
+  async findByEmailWithPassword(email: string): Promise<User | null> {
+    return this.userModel.findOne({ email }).select('+password').exec();
+  }
+
   async findByPhone(phone: number): Promise<User | null> {
     return this.findOne({ phone });
   }

@@ -20,6 +20,7 @@ describe('AuthService (Unit Test)', () => {
   let usersRepository: jest.Mocked<any>;
   let jwtService: jest.Mocked<any>;
   let redisService: jest.Mocked<any>;
+  let emailService: jest.Mocked<any>;
 
   const mockUser = {
     _id: 'user_123',
@@ -33,6 +34,7 @@ describe('AuthService (Unit Test)', () => {
   beforeEach(async () => {
     usersRepository = {
       findByEmail: jest.fn(),
+      findByEmailWithPassword: jest.fn(),
       findById: jest.fn(),
       findByIdAndUpdate: jest.fn().mockResolvedValue(true),
       create: jest.fn(),
@@ -42,13 +44,17 @@ describe('AuthService (Unit Test)', () => {
 
     jwtService = {
       sign: jest.fn().mockReturnValue('mock_jwt_token'),
+      verify: jest.fn().mockReturnValue({ data: { userId: 'user_123' } }),
     };
 
     redisService = {
       set: jest.fn().mockResolvedValue(true),
       get: jest.fn().mockResolvedValue(null),
       del: jest.fn().mockResolvedValue(true),
+      increment: jest.fn().mockResolvedValue(1),
     };
+
+    emailService = { sendMail: jest.fn().mockResolvedValue(undefined) };
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -61,11 +67,12 @@ describe('AuthService (Unit Test)', () => {
           useValue: {
             getPrivateKey: jest.fn().mockReturnValue('private_key'),
             getRefTokenPrivateKey: jest.fn().mockReturnValue('ref_private_key'),
+            getRefTokenPublicKey: jest.fn().mockReturnValue('ref_public_key'),
           },
         },
         {
           provide: EmailService,
-          useValue: { sendMail: jest.fn().mockResolvedValue(true) },
+          useValue: emailService,
         },
         { provide: RedisService, useValue: redisService },
       ],
@@ -79,7 +86,7 @@ describe('AuthService (Unit Test)', () => {
   });
 
   it('should throw BadRequestException if user is not found on login', async () => {
-    usersRepository.findByEmail.mockResolvedValueOnce(null);
+    usersRepository.findByEmailWithPassword.mockResolvedValueOnce(null);
 
     await expect(
       service.login({ email: 'unknown@test.com', password: 'password123' }),
@@ -87,10 +94,11 @@ describe('AuthService (Unit Test)', () => {
   });
 
   it('should throw ForbiddenException if account is not email verified', async () => {
-    usersRepository.findByEmail.mockResolvedValueOnce({
+    usersRepository.findByEmailWithPassword.mockResolvedValueOnce({
       ...mockUser,
       isEmailVerified: false,
     });
+    (bcrypt.compare as jest.Mock).mockResolvedValueOnce(true);
 
     await expect(
       service.login({ email: 'test@example.com', password: 'password123' }),
@@ -98,7 +106,7 @@ describe('AuthService (Unit Test)', () => {
   });
 
   it('should throw UnauthorizedException if password does not match', async () => {
-    usersRepository.findByEmail.mockResolvedValueOnce(mockUser);
+    usersRepository.findByEmailWithPassword.mockResolvedValueOnce(mockUser);
     (bcrypt.compare as jest.Mock).mockResolvedValueOnce(false);
 
     await expect(
@@ -107,7 +115,7 @@ describe('AuthService (Unit Test)', () => {
   });
 
   it('should login successfully and return access token', async () => {
-    usersRepository.findByEmail.mockResolvedValueOnce(mockUser);
+    usersRepository.findByEmailWithPassword.mockResolvedValueOnce(mockUser);
     (bcrypt.compare as jest.Mock).mockResolvedValueOnce(true);
 
     const result = await service.login({
@@ -142,5 +150,60 @@ describe('AuthService (Unit Test)', () => {
     const result = await service.refreshToken('valid_refresh_token');
 
     expect(result.data?.accessToken).toBe('mock_jwt_token');
+  });
+
+  it('should not email a code when the password of an unverified account is wrong', async () => {
+    usersRepository.findByEmailWithPassword.mockResolvedValueOnce({
+      ...mockUser,
+      isEmailVerified: false,
+    });
+    (bcrypt.compare as jest.Mock).mockResolvedValueOnce(false);
+
+    await expect(
+      service.login({ email: 'test@example.com', password: 'guess' }),
+    ).rejects.toThrow(UnauthorizedException);
+    expect(emailService.sendMail).not.toHaveBeenCalled();
+  });
+
+  it('should never return the password hash on login', async () => {
+    usersRepository.findByEmailWithPassword.mockResolvedValueOnce(mockUser);
+    (bcrypt.compare as jest.Mock).mockResolvedValueOnce(true);
+
+    const result = await service.login({
+      email: 'test@example.com',
+      password: 'correctpassword',
+    });
+    expect(result.data?.refreshToken).toBe('mock_jwt_token');
+    expect(JSON.stringify(result.data)).not.toContain('hashed_password');
+  });
+
+  it('should drop the verification code after too many wrong guesses', async () => {
+    redisService.get.mockResolvedValueOnce('123456');
+    redisService.increment.mockResolvedValueOnce(5);
+
+    await expect(
+      service.verifyEmail('test@example.com', '000000'),
+    ).rejects.toThrow(BadRequestException);
+    expect(redisService.del).toHaveBeenCalledWith('auth:otp:test@example.com');
+  });
+
+  it('should reject a reset token that Redis no longer knows', async () => {
+    redisService.get.mockResolvedValueOnce(null);
+
+    await expect(service.resetPassword('newpass', 'old-token')).rejects.toThrow(
+      BadRequestException,
+    );
+    expect(usersRepository.findByIdAndUpdate).not.toHaveBeenCalled();
+  });
+
+  it('should reject a refresh token with a bad signature', async () => {
+    jwtService.verify.mockImplementationOnce(() => {
+      throw new Error('invalid signature');
+    });
+
+    await expect(service.refreshToken('forged')).rejects.toThrow(
+      UnauthorizedException,
+    );
+    expect(usersRepository.findOne).not.toHaveBeenCalled();
   });
 });

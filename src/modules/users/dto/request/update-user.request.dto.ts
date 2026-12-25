@@ -1,34 +1,9 @@
-import { USER_ROLE } from 'libs/constant';
-import { ApiHideProperty, ApiProperty } from '@nestjs/swagger';
-import { IsEnum, IsOptional } from 'class-validator';
+import { OmitType, PartialType } from '@nestjs/swagger';
+import { CreateUserDto } from './create-user.request.dto';
 
-export class UpdateUserDto {
-  @ApiProperty({ required: false })
-  password?: string;
-
-  @ApiProperty({ required: false })
-  @IsOptional()
-  phone?: number;
-
-  @ApiProperty({ required: false })
-  name?: string;
-
-  @ApiProperty({ type: 'string', format: 'binary', required: false })
-  img?: any;
-
-  @ApiHideProperty()
-  avartar_url?: string;
-
-  @ApiProperty({ required: false })
-  age?: number;
-
-  @ApiProperty({ enum: USER_ROLE, required: false })
-  @IsOptional()
-  @IsEnum(USER_ROLE)
-  role?: USER_ROLE;
-
-  @ApiProperty({ required: false })
-  province?: string;
-}
+/** Email is the login name, so it cannot be changed here. */
+export class UpdateUserDto extends PartialType(
+  OmitType(CreateUserDto, ['email'] as const),
+) {}
 
 export class UpdateUserRequestDto extends UpdateUserDto {}

@@ -1,5 +1,5 @@
 import { Prop, Schema } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model, Types, Schema as MongooseSchema } from 'mongoose';
 import { BaseSchema, createSchema } from './base.schema/base.schema';
 
 @Schema({ timestamps: true, collection: 'payments' })
@@ -32,14 +32,14 @@ export class Payment extends BaseSchema {
   @Prop()
   vnp_TransactionStatus: string;
 
-  @Prop({ type: Types.ObjectId, ref: 'User', index: true })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', index: true })
   client_id: Types.ObjectId;
 
-  @Prop({ type: Types.ObjectId, ref: 'User', index: true })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', index: true })
   lawyer_id: Types.ObjectId;
 
   // Booking reference
-  @Prop({ type: Types.ObjectId, ref: 'Booking', index: true })
+  @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Booking', index: true })
   booking_id: Types.ObjectId;
 }
 

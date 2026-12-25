@@ -1,61 +1,40 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsArray, IsOptional } from 'class-validator';
-import { ETypeLawyer } from 'libs/schemas';
+import { IsNumber, IsOptional, IsString } from 'class-validator';
+import { ToNumber } from 'libs/decorators/transform.decorator';
+import { UpdateLawyerDto } from './update-lawyer.request.dto';
 
-export class CreateLawyerDto {
-  @ApiProperty()
-  description: string;
-
-  @ApiProperty({
-    description: 'List of lawyer specialization categories',
-    isArray: true,
-    enum: ETypeLawyer,
-    type: String,
-    example: ['INSURANCE', 'FAMILY'],
-  })
-  @IsArray()
-  type_lawyer: ETypeLawyer[];
-
-  @ApiProperty({
-    type: [String],
-    example: ['life insurance', 'contract consulting'],
-    description: 'List of lawyer sub-specializations',
-  })
-  sub_type_lawyers: string[];
-
+/** What an admin may change on a lawyer: the profile plus account details. */
+export class CreateLawyerDto extends UpdateLawyerDto {
   @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
   name?: string;
 
   @ApiProperty({ required: false })
+  @ToNumber()
+  @IsOptional()
+  @IsNumber()
   phone?: number;
 
   @ApiProperty({ required: false })
+  @ToNumber()
+  @IsOptional()
+  @IsNumber()
   age?: number;
 
   @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
   province?: string;
 
   @ApiProperty({ required: false })
+  @IsOptional()
+  @IsString()
   avartar_url?: string;
 
-  @ApiProperty({ required: false })
-  experienceYear?: number;
-
-  @ApiProperty({
-    type: [String],
-    required: false,
-    description: 'Array of certificate image URLs',
-  })
+  @ApiProperty({ type: 'string', format: 'binary', required: false })
   @IsOptional()
-  certificate?: string[];
-
-  @ApiProperty({
-    type: [String],
-    format: 'binary',
-    required: false,
-    description: 'Upload certificate images (PNG, JPG, PDF, etc.)',
-  })
-  certificate_files?: any[];
+  img?: any;
 }
 
 export class CreateLawyerRequestDto extends CreateLawyerDto {}
